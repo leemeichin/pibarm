@@ -1,39 +1,30 @@
 ---
 name: plan-worktree
-description: Use pi's read-only plan mode with elicitation and isolated git worktree execution. Use when a task should be planned before changes, needs user approval, or should run safely outside the active checkout.
+description: Author, approve, and execute validated Marionette workflows in isolated git worktrees. Use when a task needs durable phases, branches, loops, human gates, long-running state, or delegated coordination.
 ---
 
-# Plan Worktree
+# Marionette Plan Worktree
 
-Use this workflow for non-trivial or risky code changes. If worktree tools are inactive, enable the worktree group with `search_tools` before execution.
+Use Marionette for stateful workflows. Simple one-off requests need no plan; flat independent multi-task requests may use `todo_list`.
 
 ## Flow
 
-1. Enter plan mode with `/plan <task>`.
-2. Inspect only. Do not edit files.
-3. Ask one focused question with `question`, or multiple clarifying questions with `elicit_plan_questions`, when scope, risks, acceptance criteria, or execution location are unclear.
-4. Produce a concise plan with validation steps and risks.
-5. Wait for approval. If the user gives feedback, refine the captured plan and require approval again.
-6. Prefer executing with `/approve-plan worktree <name>` or `/execute-plan worktree <name>` so changes happen in a repo-local git worktree, not the active checkout.
-
-## Tools
-
-- `question`: ask one focused user question with optional choices.
-- `elicit_plan_questions`: ask the user multiple questions before finalizing/executing a plan; supports rich tabbed TUI inputs (`free_text`, `select_one`, `select_many`, `confirm`/`boolean`, `number`) with optional notes/previews.
-- `create_git_worktree`: create a repo-local worktree and branch.
-- `summarize_worktree_diff`: review status/diff from a worktree.
-- `remove_git_worktree`: remove a worktree after confirmation/review.
-- `run_worktree_agent`: create a repo-local worktree and run `pi -p` there; defaults to the current active model unless `model` is set, and may use a lighter authenticated model for simple-scope tasks.
+1. `/plan <task>` forces Marionette draft mode. Ordinary prompts are routed automatically when they contain durable workflow state.
+2. Inspect only and ask at most one round of questions that changes the graph shape.
+3. Follow the loaded `marionette-authoring` skill and call `marionette_draft`; invalid plans are not written.
+4. Review the summary, Mermaid graph, warnings, loops, and `@human` checkpoints.
+5. Wait for explicit approval. `/approve-plan` defaults to a repo-local worktree; `/approve-plan active` is the explicit active-checkout override.
+6. During execution, call `marionette_walk(next)` for the authoritative phase packet. The parent session alone records choices/advances.
+7. Give subagents only the current phase body, refs, delivery policy, and execution root. They return evidence; they never advance the run.
+8. At `awaiting-human`, use `/marionette-decide`. At timeouts, park rather than poll.
 
 ## Commands
 
-- `/plan-show`: show the captured plan, status, and parsed steps.
-- `/refine-plan <feedback>`: revise the captured plan and require approval again.
-- `/approve-plan [active|worktree <name>]`: approve and execute the captured plan.
+- `/plan [--project] <task>` — force a local workflow draft; `--project` stores it under `plans/`.
+- `/simple <request>` — bypass automatic routing once.
+- `/plan-show` or `/marionette-show` — show the draft or current projection and recent events.
+- `/refine-plan <feedback>` — replace a pending draft only after revalidation.
+- `/approve-plan [active|worktree <name>]` — approve and bind the run.
+- `/execute-plan ...` — compatibility alias for approval/execution.
 
-## Rules
-
-- In plan mode, only inspection and question tools are enabled. Bash is allowlisted; use dedicated `find`/`grep` tools instead of shell `find`, `awk`, or `sed`.
-- For worktree execution, all file paths and commands must target the worktree path.
-- Report the worktree path, branch, checks run, and changed files.
-- After execution, review with `summarize_worktree_diff` before suggesting merge or cleanup.
+Legacy `pibarm-plan` entries are display-only and are never auto-converted.

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { registerChildAgentRunner } from "../lib/agent-runner.js";
 import { selectAgentModelRef } from "../lib/current-model.js";
-import { finishAgentTask, upsertAgentTask, updateTaskWidget } from "../lib/task-widget.js";
+import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
 import { clipTail } from "../lib/tool-output.js";
 
 interface Preset {
@@ -157,17 +157,27 @@ export default function agentPresets(pi: ExtensionAPI) {
       "Run an isolated pi subagent and return bounded output. Uses managed tmux or Zellij panes when configured and available, with headless fallback.",
     parameters: SUBAGENT_PARAMS,
     async execute(_toolCallId, params, signal, _update, ctx) {
-      const modelSelection = selectAgentModelRef(ctx, params.model, params.prompt);
+      const delegated = collectDelegationContext(pi, { kind: "subagent", prompt: params.prompt, cwd: ctx.cwd });
+      const modelSelection = selectAgentModelRef(ctx, params.model, delegated.prompt);
       const taskId = `subagent:${_toolCallId}`;
-      upsertAgentTask({ id: taskId, label: "subagent", status: "running", session: modelLabel(modelSelection.model) });
-      updateTaskWidget(ctx);
+      emitTaskEvent(pi, {
+        operation: "upsert",
+        task: {
+          id: taskId,
+          kind: "agent",
+          label: "subagent",
+          status: "running",
+          session: modelLabel(modelSelection.model),
+        },
+      });
       const timeoutMs = params.timeoutMs ?? DEFAULT_SUBAGENT_TIMEOUT_MS;
       const result = await runner.run(
         {
           id: taskId,
-          prompt: params.prompt,
+          prompt: delegated.prompt,
           kind: "subagent",
-          cwd: ctx.cwd,
+          cwd: delegated.cwd,
+          stateCwd: ctx.cwd,
           model: modelSelection.model,
           timeoutMs,
           signal,
@@ -175,9 +185,19 @@ export default function agentPresets(pi: ExtensionAPI) {
         ctx,
       );
       const failed = result.code !== 0;
-      finishAgentTask(taskId, failed ? "failed" : "done", failed ? agentExitDetail(result.code, timeoutMs) : undefined);
-      updateTaskWidget(ctx);
       const output = [result.stdout?.trim(), result.stderr?.trim()].filter(Boolean).join("\n\n--- stderr ---\n");
+      emitTaskEvent(pi, {
+        operation: "upsert",
+        task: {
+          id: taskId,
+          kind: "agent",
+          label: "subagent",
+          status: failed ? "failed" : "done",
+          session: modelLabel(modelSelection.model),
+          detail: failed ? agentExitDetail(result.code, timeoutMs) : "evidence returned",
+          evidence: clipTail(output).slice(0, 2_000) || `subagent ${failed ? "failed" : "completed"}`,
+        },
+      });
       const text = [output, result.attachCommand && `Attach: ${result.attachCommand}`].filter(Boolean).join("\n\n");
       if (failed) {
         // Throwing is the only way to flag failure; a returned isError is ignored.
@@ -206,34 +226,46 @@ export default function agentPresets(pi: ExtensionAPI) {
       const results = await Promise.all(
         params.jobs.map(async (job, index) => {
           const name = job.name ?? `job-${index + 1}`;
-          const modelSelection = selectAgentModelRef(ctx, job.model, job.prompt);
+          const delegated = collectDelegationContext(pi, { kind: "subagent", prompt: job.prompt, cwd: ctx.cwd });
+          const modelSelection = selectAgentModelRef(ctx, job.model, delegated.prompt);
           const taskId = `subagent:${_toolCallId}:${index}`;
-          upsertAgentTask({
-            id: taskId,
-            label: `sub ${name}`,
-            status: "running",
-            session: modelLabel(modelSelection.model),
+          emitTaskEvent(pi, {
+            operation: "upsert",
+            task: {
+              id: taskId,
+              kind: "agent",
+              label: `sub ${name}`,
+              status: "running",
+              session: modelLabel(modelSelection.model),
+            },
           });
-          updateTaskWidget(ctx);
           const timeoutMs = job.timeoutMs ?? params.timeoutMs ?? DEFAULT_SUBAGENT_TIMEOUT_MS;
           const result = await runner.run(
             {
               id: taskId,
-              prompt: job.prompt,
+              prompt: delegated.prompt,
               kind: "subagent",
-              cwd: ctx.cwd,
+              cwd: delegated.cwd,
+              stateCwd: ctx.cwd,
               model: modelSelection.model,
               timeoutMs,
               signal,
             },
             ctx,
           );
-          finishAgentTask(
-            taskId,
-            result.code === 0 ? "done" : "failed",
-            result.code === 0 ? undefined : agentExitDetail(result.code, timeoutMs),
-          );
-          updateTaskWidget(ctx);
+          const evidence = [result.stdout?.trim(), result.stderr?.trim()].filter(Boolean).join("\n\n--- stderr ---\n");
+          emitTaskEvent(pi, {
+            operation: "upsert",
+            task: {
+              id: taskId,
+              kind: "agent",
+              label: `sub ${name}`,
+              status: result.code === 0 ? "done" : "failed",
+              session: modelLabel(modelSelection.model),
+              detail: result.code === 0 ? "evidence returned" : agentExitDetail(result.code, timeoutMs),
+              evidence: clipTail(evidence).slice(0, 2_000) || `${name} exited ${result.code}`,
+            },
+          });
           return { name, model: modelSelection.model, modelSelection, result, timeoutMs };
         }),
       );

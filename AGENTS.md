@@ -4,13 +4,14 @@ This repo manages local pi skills, extensions, prompts, and project config. Trea
 
 ## Default workflow
 
-- Prefer `/plan <task>` for non-trivial changes.
-- In plan mode, inspect only and ask questions before proposing execution.
-- Prefer worktree execution for risky or parallel changes:
-  - `/execute-plan worktree <name>`
+- Stateful workflows are automatically routed to Marionette; `/plan <task>` forces a compiler-checked workflow.
+- In Marionette draft mode, inspect only, ask only graph-shaping questions, and write plans through `marionette_draft`.
+- Approved Marionette workflows default to worktree execution:
+  - `/approve-plan [worktree <name>]`
   - `run_worktree_agent`
   - `create_git_worktree`
 - Do not modify the active checkout when the user asks for worktree isolation.
+- The parent Pi session owns Marionette traversal; subagents return phase evidence and never advance the graph.
 - After worktree execution, summarize with `summarize_worktree_diff` before suggesting merge/cleanup.
 - Specialized custom tools start deferred; use `search_tools` to enable the relevant forge, MCP, delegation, worktree, watcher, or repository group.
 

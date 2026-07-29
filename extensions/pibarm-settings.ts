@@ -26,6 +26,8 @@ export const PIBARM_VERSION = packageJson.version;
 
 const SETTING_PATHS = {
   "git.commitTrailer": ["git", "commitTrailer"],
+  "marionette.routing": ["marionette", "routing"],
+  "marionette.human": ["marionette", "human"],
   "codeIntel.enabled": ["codeIntel", "enabled"],
   "codeIntel.autoInstall": ["codeIntel", "autoInstall"],
   "codeIntel.timeoutMs": ["codeIntel", "timeoutMs"],
@@ -75,6 +77,7 @@ function buildSettingItems(
 ): SettingItem[] {
   const obsidian = settings.obsidian ?? {};
   const codeIntel = settings.codeIntel ?? {};
+  const marionette = settings.marionette ?? {};
   return [
     {
       id: "git.commitTrailer",
@@ -82,6 +85,26 @@ function buildSettingItems(
       description: `Add ${commitTrailerInstruction().split("\n").at(-1)} to commits created by the agent`,
       currentValue: booleanValue(settings.git?.commitTrailer !== false),
       values: ["on", "off"],
+    },
+    {
+      id: "marionette.routing",
+      label: "Marionette automatic routing",
+      description: "Auto-detect stateful workflows, route every request, or require /plan",
+      currentValue: marionette.routing ?? "auto",
+      values: ["auto", "on", "off"],
+    },
+    {
+      id: "marionette.human",
+      label: "Marionette human identity",
+      description: "Actor recorded at trusted human checkpoints; blank prompts when needed",
+      currentValue: marionette.human || "(not set)",
+      submenu: (current, done) =>
+        edit(
+          "Marionette human identity",
+          current === "(not set)" ? "" : current,
+          (value) => done(value || "(not set)"),
+          (value) => value.trim(),
+        ),
     },
     {
       id: "codeIntel.enabled",
@@ -204,7 +227,7 @@ function settingUpdate(id: PibarmSettingId, value: string): PibarmSettingUpdate 
       ? value === "on"
       : numberIds.has(id)
         ? Number(value)
-        : id === "obsidian.vault" && value === "(not set)"
+        : (id === "obsidian.vault" || id === "marionette.human") && value === "(not set)"
           ? ""
           : id === "agentPanes.include"
             ? value === "both"

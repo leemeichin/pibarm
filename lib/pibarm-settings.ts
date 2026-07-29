@@ -29,11 +29,17 @@ export interface GitSettings {
   commitTrailer?: boolean;
 }
 
+export interface MarionetteSettings {
+  routing?: "auto" | "on" | "off";
+  human?: string;
+}
+
 export interface PibarmSettings {
   obsidian?: ObsidianSettings;
   agentPanes?: AgentPanesSettings;
   codeIntel?: CodeIntelSettings;
   git?: GitSettings;
+  marionette?: MarionetteSettings;
 }
 
 export interface SettingsContext {

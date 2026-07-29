@@ -1,6 +1,6 @@
 {
-  "extensions": ["../extensions"],
-  "skills": ["../skills"],
+  "extensions": ["../extensions", "../node_modules/marionette/src/pi-extension.ts"],
+  "skills": ["../skills", "../node_modules/marionette/skills"],
   "prompts": ["../prompts"],
   "enableSkillCommands": true,
   "theme": "pibarm-light/pibarm-dark",

@@ -1,9 +1,39 @@
 import { describe, expect, test } from "bun:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { renderTaskPills, type AgentTask, type TodoItem } from "../lib/task-widget.js";
+import {
+  applyTaskEvent,
+  getTasks,
+  renderTaskPills,
+  resetTasks,
+  type AgentTask,
+  type TodoItem,
+} from "../lib/task-widget.js";
 
 const todo = (text: string, done = false): TodoItem => ({ text, done });
 const agent = (label: string): AgentTask => ({ id: label, label, status: "running" });
+
+describe("task event reducer", () => {
+  test("replays versioned upsert, remove, and kind-scoped clear events", () => {
+    resetTasks();
+    applyTaskEvent({
+      version: 1,
+      at: "now",
+      operation: "upsert",
+      task: { id: "todo:1", kind: "todo", label: "one", status: "pending" },
+    });
+    applyTaskEvent({
+      version: 1,
+      at: "now",
+      operation: "upsert",
+      task: { id: "agent:1", kind: "agent", label: "worker", status: "running" },
+    });
+    expect(getTasks()).toHaveLength(2);
+    applyTaskEvent({ version: 1, at: "now", operation: "clear", kind: "todo" });
+    expect(getTasks().map((task) => task.id)).toEqual(["agent:1"]);
+    applyTaskEvent({ version: 1, at: "now", operation: "remove", id: "agent:1" });
+    expect(getTasks()).toEqual([]);
+  });
+});
 
 describe("renderTaskPills", () => {
   test("wraps at the given width instead of a hardcoded 120 columns", () => {

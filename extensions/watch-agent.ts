@@ -4,7 +4,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { selectAgentModelRef } from "../lib/current-model.js";
-import { finishAgentTask, upsertAgentTask, updateTaskWidget } from "../lib/task-widget.js";
+import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
 import { clipTail } from "../lib/tool-output.js";
 
 const WATCH_AGENT_PARAMS = Type.Object({
@@ -216,16 +216,19 @@ printf '\\n[watcher ${name} stopped: %s]\\n' "$reason" >> ${shellQuote(logPath)}
 `;
 }
 
-function trackWatcher(ctx: ExtensionContext, watcher: Watcher, detail?: string) {
+function trackWatcher(pi: ExtensionAPI, watcher: Watcher, detail?: string) {
   watchers.set(watcher.name, watcher);
-  upsertAgentTask({
-    id: watcher.taskId,
-    label: `watch ${watcher.name}`,
-    status: "running",
-    session: modelLabel(watcher.model),
-    detail,
+  emitTaskEvent(pi, {
+    operation: "upsert",
+    task: {
+      id: watcher.taskId,
+      kind: "watcher",
+      label: `watch ${watcher.name}`,
+      status: "running",
+      session: modelLabel(watcher.model),
+      detail,
+    },
   });
-  updateTaskWidget(ctx);
 }
 
 async function startWatcher(pi: ExtensionAPI, ctx: ExtensionContext, params: WatchParams) {
@@ -252,14 +255,19 @@ async function startWatcher(pi: ExtensionAPI, ctx: ExtensionContext, params: Wat
   const feedbackDir = join(dir, "feedback");
   const scriptPath = join(dir, "watch.sh");
   const promptPath = join(dir, "prompt.md");
-  const modelSelection = selectAgentModelRef(ctx, params.model, `${goal}\n${loop}`);
+  const delegated = collectDelegationContext(pi, {
+    kind: "watcher",
+    prompt: watcherPrompt(goal, loop, watchCommand),
+    cwd: ctx.cwd,
+  });
+  const modelSelection = selectAgentModelRef(ctx, params.model, delegated.prompt);
   const piArgs = ["pi", "-p", "--no-session"];
   if (modelSelection.model) piArgs.push("--model", modelSelection.model);
   if (params.tools?.length) piArgs.push("--tools", params.tools.join(","));
   piArgs.push(`@${promptPath}`);
 
   await mkdir(feedbackDir, { recursive: true });
-  await writeFile(promptPath, watcherPrompt(goal, loop, watchCommand), "utf8");
+  await writeFile(promptPath, delegated.prompt, "utf8");
   const script = buildWatcherScript({
     name,
     dir,
@@ -275,7 +283,7 @@ async function startWatcher(pi: ExtensionAPI, ctx: ExtensionContext, params: Wat
   await writeFile(scriptPath, script, { encoding: "utf8", mode: 0o700 });
   const result = await pi.exec(
     "bash",
-    ["-lc", `cd ${shellQuote(ctx.cwd)} && nohup bash ${shellQuote(scriptPath)} >/dev/null 2>&1 & echo $!`],
+    ["-lc", `cd ${shellQuote(delegated.cwd)} && nohup bash ${shellQuote(scriptPath)} >/dev/null 2>&1 & echo $!`],
     { timeout: 10000 },
   );
   const pid = Number(result.stdout.trim().split(/\s+/).pop());
@@ -296,7 +304,7 @@ async function startWatcher(pi: ExtensionAPI, ctx: ExtensionContext, params: Wat
   // Persist metadata so a restarted/reloaded session can re-adopt the
   // still-running loop instead of orphaning it.
   await writeFile(join(dir, "meta.json"), `${JSON.stringify(watcher, null, 2)}\n`, "utf8");
-  trackWatcher(ctx, watcher, params.pr ? `PR ${params.pr}` : undefined);
+  trackWatcher(pi, watcher, params.pr ? `PR ${params.pr}` : undefined);
   return { name, pid, dir, logPath, stopPath, modelSelection };
 }
 
@@ -315,10 +323,19 @@ async function stopWatcher(pi: ExtensionAPI, ctx: ExtensionContext, name: string
         timeout: 5000,
       })
       .catch(() => undefined);
-    finishAgentTask(watcher.taskId, "done", "stopped");
+    emitTaskEvent(pi, {
+      operation: "upsert",
+      task: {
+        id: watcher.taskId,
+        kind: "watcher",
+        label: `watch ${watcher.name}`,
+        status: "done",
+        session: modelLabel(watcher.model),
+        detail: "stopped",
+      },
+    });
     watchers.delete(watcher.name);
   }
-  updateTaskWidget(ctx);
   return `Stopped ${targets.map((watcher) => watcher.name).join(", ")}.`;
 }
 
@@ -359,21 +376,24 @@ async function drainWatcherFeedback(pi: ExtensionAPI) {
   }
 }
 
-async function sweepWatchers(ctx: ExtensionContext) {
-  let changed = false;
+async function sweepWatchers(pi: ExtensionAPI) {
   for (const watcher of Array.from(watchers.values())) {
     const status = await readStatus(watcher);
-    if (status) {
-      finishAgentTask(watcher.taskId, status.startsWith("error") ? "failed" : "done", status);
-      watchers.delete(watcher.name);
-      changed = true;
-    } else if (!isPidAlive(watcher.pid)) {
-      finishAgentTask(watcher.taskId, "failed", "process died");
-      watchers.delete(watcher.name);
-      changed = true;
-    }
+    const failed = status?.startsWith("error") || (!status && !isPidAlive(watcher.pid));
+    if (!status && !failed) continue;
+    emitTaskEvent(pi, {
+      operation: "upsert",
+      task: {
+        id: watcher.taskId,
+        kind: "watcher",
+        label: `watch ${watcher.name}`,
+        status: failed ? "failed" : "done",
+        session: modelLabel(watcher.model),
+        detail: status ?? "process died",
+      },
+    });
+    watchers.delete(watcher.name);
   }
-  if (changed) updateTaskWidget(ctx);
 }
 
 async function adoptWatchers(pi: ExtensionAPI, ctx: ExtensionContext) {
@@ -392,7 +412,7 @@ async function adoptWatchers(pi: ExtensionAPI, ctx: ExtensionContext) {
       meta.feedbackDir ??= join(meta.dir, "feedback");
       const finished = await readStatus(meta);
       if ((finished || !isPidAlive(meta.pid)) && !(await readdir(meta.feedbackDir).catch(() => [])).length) continue;
-      trackWatcher(ctx, meta, finished ? "finishing" : "adopted");
+      trackWatcher(pi, meta, finished ? "finishing" : "adopted");
     } catch {
       // Ignore directories without readable metadata.
     }
@@ -413,12 +433,12 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let polling = false;
 
-  async function poll(ctx: ExtensionContext) {
+  async function poll() {
     if (polling) return;
     polling = true;
     try {
       await drainWatcherFeedback(pi);
-      await sweepWatchers(ctx);
+      await sweepWatchers(pi);
     } finally {
       polling = false;
     }
@@ -437,12 +457,12 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     if (pollTimer) clearInterval(pollTimer);
     await adoptWatchers(pi, ctx);
-    await poll(ctx);
-    pollTimer = setInterval(() => void poll(ctx).catch(() => undefined), 1000);
+    await poll();
+    pollTimer = setInterval(() => void poll().catch(() => undefined), 1000);
     pollTimer.unref();
   });
 
-  pi.on("turn_end", async (_event, ctx) => poll(ctx));
+  pi.on("turn_end", async () => poll());
 
   pi.on("session_shutdown", async () => {
     if (pollTimer) clearInterval(pollTimer);

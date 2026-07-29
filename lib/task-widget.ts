@@ -1,16 +1,19 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { PibarmTask, PibarmTaskEvent, TaskStatus } from "./pibarm-events.js";
 
 export type TodoItem = { text: string; done: boolean };
 export type AgentTaskStatus = "running" | "done" | "failed";
-
-// Pill tones follow the design system's terminal-native TaskPill form:
-// subtle guillemets/separators and metadata, muted todo marks, mustard running,
-// pea done, tomato failed, plain text labels, orange for the agent kind slot.
 type PillTone = "dim" | "muted" | "success" | "warning" | "error" | "text" | "accent" | "border";
 type PillTheme = { name?: string; fg(tone: PillTone, text: string): string };
 const PLAIN_THEME: PillTheme = { fg: (_tone, text) => text };
-const STATUS_TONE: Record<AgentTaskStatus, PillTone> = { running: "warning", done: "success", failed: "error" };
+const STATUS_TONE: Record<TaskStatus, PillTone> = {
+  pending: "muted",
+  running: "warning",
+  waiting: "warning",
+  done: "success",
+  failed: "error",
+};
 export type AgentTask = {
   id: string;
   label: string;
@@ -19,106 +22,118 @@ export type AgentTask = {
   detail?: string;
 };
 
-let todos: TodoItem[] = [];
-const agentTasks = new Map<string, AgentTask>();
+const tasks = new Map<string, PibarmTask>();
+
+export function applyTaskEvent(event: PibarmTaskEvent) {
+  if (event.operation === "upsert") tasks.set(event.task.id, event.task);
+  if (event.operation === "remove") tasks.delete(event.id);
+  if (event.operation === "clear") {
+    for (const [id, task] of tasks) if (!event.kind || task.kind === event.kind) tasks.delete(id);
+  }
+}
+
+export function resetTasks() {
+  tasks.clear();
+}
+
+export function getTasks(kind?: PibarmTask["kind"]) {
+  return [...tasks.values()].filter((task) => !kind || task.kind === kind);
+}
 
 export function getTodos() {
-  return todos;
+  return getTasks("todo").map((task) => ({ text: task.label, done: task.status === "done" }));
 }
 
+// Compatibility helpers for extensions outside pibarm's event path.
 export function setTodos(items: string[]) {
-  todos = items.map((text) => ({ text, done: false }));
+  for (const task of getTasks("todo")) tasks.delete(task.id);
+  items.forEach((label, index) =>
+    tasks.set(`todo:${index + 1}`, { id: `todo:${index + 1}`, kind: "todo", label, status: "pending" }),
+  );
 }
-
 export function restoreTodos(items: TodoItem[]) {
-  todos = items.map((item) => ({ text: String(item.text), done: item.done === true }));
+  setTodos(items.map((item) => item.text));
+  items.forEach((item, index) => {
+    if (item.done)
+      tasks.set(`todo:${index + 1}`, { id: `todo:${index + 1}`, kind: "todo", label: item.text, status: "done" });
+  });
 }
-
 export function addTodos(items: string[]) {
-  todos.push(...items.map((text) => ({ text, done: false })));
+  const start = getTasks("todo").length;
+  items.forEach((label, index) =>
+    tasks.set(`todo:${start + index + 1}`, { id: `todo:${start + index + 1}`, kind: "todo", label, status: "pending" }),
+  );
 }
-
 export function markTodoDone(index: number) {
-  if (todos[index - 1]) todos[index - 1].done = true;
+  const task = getTasks("todo")[index - 1];
+  if (task) tasks.set(task.id, { ...task, status: "done" });
 }
-
 export function clearTodos() {
-  todos = [];
+  for (const task of getTasks("todo")) tasks.delete(task.id);
 }
-
 export function todoLines() {
-  return todos.map((todo, i) => `${todo.done ? "✓" : "○"} ${i + 1}. ${todo.text}`);
+  return getTodos().map((todo, index) => `${todo.done ? "✓" : "○"} ${index + 1}. ${todo.text}`);
 }
-
 export function todoSummary() {
-  const done = todos.filter((todo) => todo.done).length;
-  return `todo ${done}/${todos.length}`;
+  const todos = getTodos();
+  return `todo ${todos.filter((todo) => todo.done).length}/${todos.length}`;
 }
-
 export function upsertAgentTask(task: AgentTask) {
-  agentTasks.set(task.id, task);
+  tasks.set(task.id, { ...task, kind: "agent" });
 }
-
 export function finishAgentTask(id: string, status: Exclude<AgentTaskStatus, "running">, detail?: string) {
-  const current = agentTasks.get(id);
-  if (!current) return;
-  agentTasks.set(id, { ...current, status, detail: detail ?? current.detail });
+  const current = tasks.get(id);
+  if (current) tasks.set(id, { ...current, status, detail: detail ?? current.detail });
 }
-
 export function removeAgentTask(id: string) {
-  agentTasks.delete(id);
+  tasks.delete(id);
 }
-
 export function clearAgentTasks() {
-  agentTasks.clear();
+  for (const [id, task] of tasks) if (task.kind !== "todo") tasks.delete(id);
 }
 
 export function taskSummaryLines() {
-  const agents = Array.from(agentTasks.values());
-  const lines = [];
-  if (todos.length) {
-    lines.push("Todos:");
-    lines.push(...todos.map((todo, i) => `  ${todo.done ? "✓" : "○"} ${i + 1}. ${todo.text}`));
-  }
-  if (agents.length) {
-    lines.push("Agents:");
-    lines.push(
-      ...agents.map(
-        (task) =>
-          `  ${statusIcon(task.status)} ${task.label}${task.session ? ` @ ${task.session}` : ""}${task.detail ? ` (${task.detail})` : ""}`,
-      ),
-    );
-  }
-  return lines;
+  const rows = getTasks();
+  return rows.map(
+    (task) =>
+      `${statusIcon(task.status)} ${task.label}${task.session ? ` @ ${task.session}` : ""}${task.detail ? ` (${task.detail})` : ""}`,
+  );
 }
 
 export function updateTaskWidget(ctx: ExtensionContext) {
-  const agents = Array.from(agentTasks.values());
-  if (!todos.length && !agents.length) {
-    ctx.ui.setStatus("todos", undefined);
+  const rows = getTasks();
+  if (!rows.length) {
     ctx.ui.setStatus("pibarm-tasks", undefined);
-    ctx.ui.setWidget("todos", undefined);
     ctx.ui.setWidget("pibarm-tasks", undefined);
     return;
   }
-
-  const doneTodos = todos.filter((todo) => todo.done).length;
-  const runningAgents = agents.filter((task) => task.status === "running").length;
-  const failedAgents = agents.filter((task) => task.status === "failed").length;
-  const statusParts = [];
-  if (todos.length) statusParts.push(`todo ${doneTodos}/${todos.length}`);
-  if (runningAgents) statusParts.push(`agents ${runningAgents}`);
-  if (failedAgents) statusParts.push(`failed ${failedAgents}`);
-  ctx.ui.setStatus("todos", undefined);
-  ctx.ui.setStatus("pibarm-tasks", statusParts.join(" · "));
-  ctx.ui.setWidget("todos", undefined);
+  const todos = getTodos();
+  const running = rows.filter((task) => task.status === "running").length;
+  const waiting = rows.filter((task) => task.status === "waiting").length;
+  const failed = rows.filter((task) => task.status === "failed").length;
+  const status = [
+    todos.length && `todo ${todos.filter((todo) => todo.done).length}/${todos.length}`,
+    running && `running ${running}`,
+    waiting && `waiting ${waiting}`,
+    failed && `failed ${failed}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  ctx.ui.setStatus("pibarm-tasks", status);
+  const agents = rows
+    .filter((task) => task.kind !== "todo")
+    .map((task) => ({
+      id: task.id,
+      label: task.label,
+      status: task.status,
+      session: task.session,
+      detail: task.detail,
+    }));
   if (ctx.mode === "tui") {
-    // Component form: render receives the real viewport width, so pills wrap
-    // correctly on narrow terminals instead of at a hardcoded column count.
     ctx.ui.setWidget(
       "pibarm-tasks",
       (_tui, theme) => ({
-        render: (width: number) => renderTaskPills(getTodos(), Array.from(agentTasks.values()), width, theme),
+        render: (width: number) => renderTaskPills(todos, agents, width, theme),
         invalidate: () => {},
       }),
       { placement: "belowEditor" },
@@ -128,7 +143,12 @@ export function updateTaskWidget(ctx: ExtensionContext) {
   }
 }
 
-export function renderTaskPills(items: TodoItem[], agents: AgentTask[], width: number, theme: PillTheme = PLAIN_THEME) {
+export function renderTaskPills(
+  items: TodoItem[],
+  agents: Array<Omit<AgentTask, "status"> & { status: TaskStatus }>,
+  width: number,
+  theme: PillTheme = PLAIN_THEME,
+) {
   const light = theme.name === "pibarm-light";
   const chromeTone: PillTone = light ? "border" : "dim";
   const metaTone: PillTone = light ? "dim" : "muted";
@@ -149,11 +169,9 @@ export function renderTaskPills(items: TodoItem[], agents: AgentTask[], width: n
       ),
     ),
   ];
-  const maxPills = 10;
-  const visible = allPills.slice(0, maxPills);
+  const visible = allPills.slice(0, 10);
   const hidden = allPills.length - visible.length;
   const pills = hidden > 0 ? [...visible, pill(theme.fg(metaTone, `+${hidden} more`), theme, chromeTone)] : visible;
-
   const maxWidth = Math.max(12, width);
   const lines: string[] = [];
   let line = "";
@@ -162,33 +180,28 @@ export function renderTaskPills(items: TodoItem[], agents: AgentTask[], width: n
     if (line && visibleWidth(candidate) > maxWidth) {
       lines.push(line);
       line = visibleWidth(nextPill) > maxWidth ? truncateToWidth(nextPill, maxWidth) : nextPill;
-    } else {
-      line = visibleWidth(candidate) > maxWidth ? truncateToWidth(candidate, maxWidth) : candidate;
-    }
+    } else line = visibleWidth(candidate) > maxWidth ? truncateToWidth(candidate, maxWidth) : candidate;
   }
   if (line) lines.push(line);
   return lines;
 }
 
-function pill(text: string, theme: PillTheme = PLAIN_THEME, chromeTone: PillTone = "dim") {
+function pill(text: string, theme = PLAIN_THEME, chromeTone: PillTone = "dim") {
   return `${theme.fg(chromeTone, "‹")} ${text} ${theme.fg(chromeTone, "›")}`;
 }
-
 function agentLabel(label: string, theme: PillTheme) {
   const [kind, ...rest] = shorten(label, 24).split(" ");
   return `${theme.fg("accent", kind ?? "")}${rest.length ? ` ${theme.fg("text", rest.join(" "))}` : ""}`;
 }
-
-function statusIcon(status: AgentTaskStatus) {
+function statusIcon(status: TaskStatus) {
   if (status === "running") return "●";
+  if (status === "waiting") return "◐";
   if (status === "failed") return "!";
-  return "✓";
+  if (status === "done") return "✓";
+  return "○";
 }
-
 function shorten(text: string, max: number) {
   const normalized = text.replace(/\s+/g, " ").trim();
-  // Measure display columns (CJK/emoji are double width) and truncate on
-  // grapheme boundaries instead of slicing through surrogate pairs.
   if (visibleWidth(normalized) <= max) return normalized;
   return `${truncateToWidth(normalized, Math.max(1, max - 1))}…`;
 }

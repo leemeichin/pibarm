@@ -120,44 +120,4 @@ describe("plan-mode tools", () => {
     expect(isPlanModeTool("mcporter_call")).toBe(false);
     expect(isPlanModeTool("edit")).toBe(false);
   });
-
-  test("replaces the active set and blocks side-effecting custom tools", async () => {
-    const commands = new Map<string, any>();
-    const events = new Map<string, any>();
-    let active = ["read", "edit", "search_tools", "create_git_worktree"];
-    const pi = {
-      registerCommand(name: string, command: any) {
-        commands.set(name, command);
-      },
-      registerTool() {},
-      on(name: string, handler: any) {
-        events.set(name, handler);
-      },
-      getActiveTools: () => active,
-      setActiveTools(names: string[]) {
-        active = names;
-      },
-    };
-    const ctx = { ui: { notify() {}, setStatus() {}, setWidget() {} } };
-    planWorktree(pi as never);
-
-    await commands.get("plan-mode").handler("", ctx);
-    expect(active).toEqual([
-      "read",
-      "bash",
-      "grep",
-      "find",
-      "ls",
-      "mcporter_list",
-      "mcporter_resource",
-      "question",
-      "elicit_plan_questions",
-    ]);
-    expect(await events.get("tool_call")({ toolName: "create_git_worktree", input: {} })).toMatchObject({
-      block: true,
-    });
-    expect(
-      await events.get("tool_call")({ toolName: "bash", input: { command: "find . -exec touch changed \\;" } }),
-    ).toMatchObject({ block: true });
-  });
 });

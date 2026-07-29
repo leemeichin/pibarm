@@ -4,9 +4,9 @@
 
 TL;DR pi extensions + skills for safer agent workflows:
 
-- plan first, edit later
-- ask explicit questions before executing unclear plans
-- notify locally when questions are waiting
+- compiler-check stateful workflows with Marionette before editing
+- route simple requests and flat todo lists without workflow ceremony
+- notify locally for questions, human gates, observations, timeouts, failures, and completion
 - run risky/parallel work in git worktrees instead of the active repo
 - use MCP tools through `mcporter`
 - switch model/tool/thinking presets by role
@@ -47,11 +47,12 @@ Architecture findings and measurement rules live in [`docs/agent-efficacy.md`](d
 
 ## External pi packages
 
-This project asks pi to load one external package from `.pi/settings.json`:
+This project asks Pi to load Ponytail from `.pi/settings.json` and carries Marionette as a pinned bundled Git dependency:
 
 - `git:github.com/DietrichGebert/ponytail`
+- `git+https://github.com/leemeichin/marionette.git#183befa520cee1d15509c5ef3cf4c2fc04fdc25d`
 
-Pi installs missing project packages automatically on startup after the project is trusted. To reconcile/update packages later:
+The package manifest exposes Marionette's extension and skills from `node_modules`, so projects installing pibarm receive the same reviewed commit without separate setup. Pi installs missing project packages automatically on startup after the project is trusted. To reconcile/update packages later:
 
 ```bash
 pi update --extensions
@@ -87,7 +88,7 @@ The TUI uses Nerd Font glyphs for the statusline, task widget, and rich planning
 
 ## pibarm settings and commit attribution
 
-Use `/pibarm-settings` to edit global or project-scoped pibarm settings with Pi's native settings list. Project writes require a trusted project. The menu covers Git attribution, code intelligence, Obsidian export, and automatic agent panes; selecting **Save and close** atomically updates only changed values and preserves unknown settings.
+Use `/pibarm-settings` to edit global or project-scoped pibarm settings with Pi's native settings list. Project writes require a trusted project. The menu covers Git attribution, Marionette routing/human identity, code intelligence, Obsidian export, and automatic agent panes; selecting **Save and close** atomically updates only changed values and preserves unknown settings.
 
 Agent-created commits include this default-on, versioned trailer instruction. pibarm does not install Git hooks or rewrite commit messages:
 
@@ -132,69 +133,69 @@ Notes are organised as `<vault>/<basePath>/<forge org or user>/<repo>/<session>.
 ## Main workflow
 
 ```text
-/plan <task>
+stateful prompt (or /plan <task>)
   ↓
-pi inspects read-only and asks questions if needed
+pi inspects read-only and marionette_draft compiler-checks a .mar workflow
   ↓
-you approve/refine the plan
+you approve/refine the graph
   ↓
-/execute-plan worktree <name>
+/approve-plan
   ↓
-changes happen in a repo-local git worktree, not your active checkout
+the parent session binds the run and executes in a repo-local worktree
 ```
 
-Use active-checkout execution only when you really want it:
-
-```text
-/execute-plan
-```
+Simple requests run directly. Flat independent multi-task prompts keep the tiny `todo_list` fallback. Use `/simple <request>` to bypass automatic routing once, and `/approve-plan active` only when you explicitly want active-checkout execution.
 
 Agent command execution is shell-first and fail-fast: prefer direct Unix tools, use `set -euo pipefail` for multi-step mutations, and reserve small Python snippets for cases where shell would be brittle or unsafe.
 
 ## Commands
 
-| Command                                   | What it does                                                              |
-| ----------------------------------------- | ------------------------------------------------------------------------- |
-| `/plan <task>`                            | Enter read-only plan mode and ask for a plan.                             |
-| `/plan-mode`                              | Toggle read-only plan mode manually.                                      |
-| `/plan-show`                              | Show the last captured plan, status, and parsed steps.                    |
-| `/approve-plan [active\|worktree <name>]` | Approve and execute the captured plan.                                    |
-| `/refine-plan <feedback>`                 | Revise the captured plan and require approval again.                      |
-| `/execute-plan`                           | Execute the last captured plan in the active checkout.                    |
-| `/execute-plan worktree <name>`           | Execute the last captured plan in a new repo-local git worktree.          |
-| `/worktrees`                              | List git worktrees for this repo.                                         |
-| `/worktree-diff <path>`                   | Show status + diff stat for a worktree.                                   |
-| `/worktree-remove [--force] <path>`       | Remove a worktree after review/merge/abandoning it.                       |
-| `/tasks`                                  | Show all todo and delegated agent task widget items.                      |
-| `/watchers`                               | List active watcher sibling agents.                                       |
-| `/watcher-stop [name]`                    | Stop watcher sibling agents.                                              |
-| `/preset`                                 | List configured role presets.                                             |
-| `/preset planner`                         | Apply planner model/tool/thinking preset.                                 |
-| `/preset executor`                        | Apply executor model/tool/thinking preset.                                |
-| `/mcporter`                               | Show configured mcporter command templates.                               |
-| `/mcporter <args...>`                     | Run raw mcporter args from inside pi.                                     |
-| `/repo-status`                            | Show git/forge/CI status and update pi statusline.                        |
-| `/forge [github\|sourcehut\|auto]`        | Show, set, or reset the remembered forge for this repo.                   |
-| `/forge-prs`                              | List PRs/patches using the detected/configured forge.                     |
-| `/forge-ci`                               | List CI/builds using the detected/configured forge.                       |
-| `/forge-tickets`                          | List issues/tickets using the detected/configured forge.                  |
-| `/review [#number\|url\|branch]`          | Start a PR/patch review; GitHub findings are posted inline when possible. |
-| `/pibarm-settings`                        | Edit global or trusted-project pibarm settings.                           |
-| `/obsidian-status`                        | Show Obsidian export settings resolved from Pi settings.                  |
-| `/obsidian-export`                        | Export the current session to the configured Obsidian vault.              |
-| `/agents [name]`                          | List managed agents or capture one agent's log.                           |
-| `/agents-attach`                          | Focus a managed pane or show its native attach command.                   |
-| `/agents-kill [name\|all]`                | Stop managed agent panes without touching the parent session.             |
+| Command                                   | What it does                                                                 |
+| ----------------------------------------- | ---------------------------------------------------------------------------- |
+| `/plan [--project] <task>`                | Force a compiler-checked Marionette draft; `--project` keeps it in `plans/`. |
+| `/simple <request>`                       | Bypass automatic Marionette routing once.                                    |
+| `/plan-mode`                              | Toggle read-only Marionette draft mode manually.                             |
+| `/plan-show`                              | Show the pending draft or bound run.                                         |
+| `/marionette-show`                        | Show phase, frontier, progress, blockers, and recent events.                 |
+| `/approve-plan [active\|worktree <name>]` | Approve and bind the draft; defaults to an isolated worktree.                |
+| `/refine-plan <feedback>`                 | Rewrite and revalidate the pending draft.                                    |
+| `/execute-plan ...`                       | Compatibility alias for approval/execution.                                  |
+| `/marionette-decide`                      | Record a trusted human choice at an `@human` checkpoint.                     |
+| `/worktrees`                              | List git worktrees for this repo.                                            |
+| `/worktree-diff <path>`                   | Show status + diff stat for a worktree.                                      |
+| `/worktree-remove [--force] <path>`       | Remove a worktree after review/merge/abandoning it.                          |
+| `/tasks`                                  | Show all todo and delegated agent task widget items.                         |
+| `/watchers`                               | List active watcher sibling agents.                                          |
+| `/watcher-stop [name]`                    | Stop watcher sibling agents.                                                 |
+| `/preset`                                 | List configured role presets.                                                |
+| `/preset planner`                         | Apply planner model/tool/thinking preset.                                    |
+| `/preset executor`                        | Apply executor model/tool/thinking preset.                                   |
+| `/mcporter`                               | Show configured mcporter command templates.                                  |
+| `/mcporter <args...>`                     | Run raw mcporter args from inside pi.                                        |
+| `/repo-status`                            | Show git/forge/CI status and update pi statusline.                           |
+| `/forge [github\|sourcehut\|auto]`        | Show, set, or reset the remembered forge for this repo.                      |
+| `/forge-prs`                              | List PRs/patches using the detected/configured forge.                        |
+| `/forge-ci`                               | List CI/builds using the detected/configured forge.                          |
+| `/forge-tickets`                          | List issues/tickets using the detected/configured forge.                     |
+| `/review [#number\|url\|branch]`          | Start a PR/patch review; GitHub findings are posted inline when possible.    |
+| `/pibarm-settings`                        | Edit global or trusted-project pibarm settings.                              |
+| `/obsidian-status`                        | Show Obsidian export settings resolved from Pi settings.                     |
+| `/obsidian-export`                        | Export the current session to the configured Obsidian vault.                 |
+| `/agents [name]`                          | List managed agents or capture one agent's log.                              |
+| `/agents-attach`                          | Focus a managed pane or show its native attach command.                      |
+| `/agents-kill [name\|all]`                | Stop managed agent panes without touching the parent session.                |
 
 ## Tools exposed to the agent
 
-All custom tools are registered, but only `search_tools`, `question`, `elicit_plan_questions`, and `todo_list` start active. `search_tools` enables matching code-intelligence, forge, MCP, delegation, worktree, watcher, or repository groups additively, so Pi can defer their schemas without replacing its stable prompt prefix. Applying a role preset can still select an explicit tool set.
+Most custom tools are registered but deferred. `search_tools`, `question`, `elicit_plan_questions`, and the flat `todo_list` fallback start active. The Marionette adapter activates `marionette_draft` only in draft mode and `marionette_walk` only while a run is bound. `search_tools` enables matching code-intelligence, forge, MCP, delegation, worktree, watcher, or repository groups additively.
 
 | Tool                      | Purpose                                                                                                                                                           |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `search_tools`            | Find and enable registered pibarm tools for a task.                                                                                                               |
 | `elicit_plan_questions`   | Ask several planning questions before finalizing/executing a plan, with rich TUI inputs for free text, select, multi-select, confirm/boolean, and number answers. |
 | `question`                | Ask one focused question with optional choices.                                                                                                                   |
+| `marionette_draft`        | Compiler-check and atomically write a `.mar` workflow, returning its summary and Mermaid graph.                                                                   |
+| `marionette_walk`         | Read/advance the authoritative bound run; remains agent-bound and cannot take human choices.                                                                      |
 | `code_intel`              | Query definitions, references, hover details, symbols, and diagnostics through managed Serena language servers.                                                   |
 | `create_git_worktree`     | Create an isolated repo-local git worktree and branch.                                                                                                            |
 | `summarize_worktree_diff` | Summarize status/diff for a worktree.                                                                                                                             |
@@ -212,7 +213,7 @@ All custom tools are registered, but only `search_tools`, `question`, `elicit_pl
 | `forge_pr_status`         | Inspect current/selected PR/patch review and check status.                                                                                                        |
 | `forge_ci_status`         | List CI/builds using the detected/configured forge.                                                                                                               |
 | `forge_tickets`           | List issues/tickets using the detected/configured forge.                                                                                                          |
-| `todo_list`               | Track progress when one prompt contains multiple requested tasks in the shared task widget.                                                                       |
+| `todo_list`               | Track a small fallback checklist for flat independent multi-task prompts.                                                                                         |
 
 ## Managed code intelligence
 
@@ -260,9 +261,11 @@ Projects must be trusted, requested files must resolve inside the project root, 
 
 The TUI is tabbed, has Nerd Font status icons, supports option descriptions/previews, and lets you add per-question notes with `n`.
 
-## Task widget
+## Task and workflow events
 
-`todo-list.ts`, subagents, worktree agents, and watcher agents share one compact widget below the editor/above the status line. It renders clean horizontal pills such as `‹ ○ 1 · inspect auth › ‹ ● sub scout · pane-agents › ‹ ✓ sub reviewer · gpt-5-mini ›` so delegated work stays visually connected to the parent session without a tall vertical list. Use `/tasks` for the expanded view when pills overflow.
+Todos, Marionette phases, subagents, worktree agents, and watchers emit the versioned `pibarm:task:v1` contract. `task-events.ts` persists those events on the active Pi session branch and rebuilds one compact below-editor widget, so producers do not import UI state. Pills include both workflow progress and child work, for example `‹ ◐ mar approval · 2/5 › ‹ ● sub scout · sonnet ›`.
+
+Delegation uses a separate `pibarm:delegation-context:v1` request: a bound Marionette run contributes only the current phase packet and execution root. Children return evidence; the parent records the graph transition. Use `/tasks` for the expanded view.
 
 ## Watcher agents
 
@@ -274,27 +277,30 @@ watch_agent(action=start, pr="123", goal="Keep this PR moving toward approval", 
 
 It accepts either legacy `task` or Claude Code-style `goal` + `loop`. Each detected change is durably queued, fed into the parent session, and wakes the parent model automatically. Opening or updating a draft/non-draft PR starts a watcher without another confirmation. GitHub watches PR/check status, SourceHut falls back to forge-native builds, and unsupported forges require an explicit `watchCommand`. Watchers write logs under `.pi/watchers/`, appear in the shared task widget, and can be stopped with `/watcher-stop [name]` or `watch_agent(action=stop, name="...")`.
 
-## Plan mode behavior
+## Automatic Marionette routing
 
-When plan mode is active:
+The deterministic router selects Marionette for stateful workflows: dependent phases, branches, loops, human gates, migrations/rollouts, long-running watches, or delegated coordination. Ambiguous requests default to the simple path. Flat independent lists use `todo_list`.
 
-- only read/inspection, MCP discovery/resource, and question tools are active; all other tool calls are blocked
-- bash uses a strict command allowlist and rejects redirection, substitution, executable search hooks, and write-capable git options
-- pi is instructed to ask clarifying questions when scope/risks/acceptance criteria are unclear
-- final plans should include validation steps and whether worktree execution is recommended
+Draft mode permits only inspection, questions, and `marionette_draft`; mutating shell commands and project writes remain blocked. Valid drafts are stored under ignored `.pi/marionette/` unless `/plan --project` explicitly targets `plans/`. The compiler result supplies the review summary and graph, then Pi asks for approval, refinement, or deferral.
 
-After a plan is captured, pi prompts you to:
+Configure routing globally or in a trusted project:
 
-- approve execution in a worktree
-- approve execution in the active checkout
-- refine the plan, then require approval again
-- keep the plan for later
+```json
+{
+  "pibarm": {
+    "marionette": {
+      "routing": "auto",
+      "human": "your-explicit-actor-id"
+    }
+  }
+}
+```
 
-You can also use `/approve-plan [active|worktree <name>]` or `/refine-plan <feedback>` after the prompt. Refinements preserve the current captured plan as context and replace it only when a revised plan is captured.
+`routing` accepts `auto`, `on`, or `off`; `/plan` still forces a workflow and `/simple` still bypasses it once. Legacy prose-plan session entries remain display-only.
 
 ## Worktrees
 
-`/execute-plan worktree feature-x` creates a repo-local checkout like:
+`/approve-plan worktree feature-x` creates a repo-local checkout like:
 
 ```text
 .pi/wt/feature-x
@@ -343,7 +349,7 @@ Agent reasoning, responses, and tool activity render live while the standard too
 
 ## Notifications and permission gates
 
-`waiting-notify.ts` sends a local terminal/native notification when `question` or `elicit_plan_questions` is waiting. It uses Kitty's notification escape when running in Kitty, `terminal-notifier` when `PI_NOTIFY_TERMINAL_NOTIFIER` is set, and otherwise falls back to the common iTerm2-style terminal notification escape.
+`waiting-notify.ts` consumes the versioned `pibarm:attention:v1` channel. Questions and Marionette emit attention events for human gates, required observations, due authored timeouts, stranded/errors, and completion. It uses Kitty's notification escape in Kitty, `terminal-notifier` when configured, and otherwise the common iTerm2-style escape. Timeout timers are session-scoped; overdue runs notify immediately when resumed.
 
 Optional notification env vars:
 
@@ -465,7 +471,9 @@ Available skill commands:
 AGENTS.md                     # single always-on project instruction source
 SECURITY.md                   # local security policy
 extensions/prompt-context.ts  # keep worktree prompt context inside its git root
-extensions/plan-worktree.ts   # plan mode, elicitation, worktrees
+extensions/marionette.ts      # automatic routing, approval, runtime/UI adapter
+extensions/plan-worktree.ts   # elicitation and worktree tools
+extensions/task-events.ts     # event-sourced shared task widget
 extensions/question.ts        # single-question user prompt tool
 extensions/mcporter.ts        # mcporter MCP bridge
 extensions/forge.ts            # forge-aware GitHub/SourceHut tools
@@ -473,15 +481,17 @@ extensions/review.ts           # /review command for PR/patch review handoff
 extensions/pibarm-settings.ts  # settings menu and commit trailer instruction
 extensions/obsidian.ts         # Obsidian session export commands/autosync
 extensions/repo-status.ts      # git/forge/CI statusline
-extensions/waiting-notify.ts   # local terminal/native notifications for pending questions
+extensions/waiting-notify.ts   # task/question/workflow attention notifications
 extensions/permission-gate.ts  # opt-in confirmation gate for risky/out-of-project actions
 extensions/ar-kid.ts           # Manchester/Bolton dialect easter egg
-extensions/todo-list.ts        # compact todo tracking for multi-task prompts
+extensions/todo-list.ts        # flat independent multi-task fallback
 extensions/watch-agent.ts      # sibling watcher agents for PRs/checks/external state
 extensions/usage-limit-status.ts # statusline warning when provider usage limits are hit
 extensions/agent-presets.ts   # presets and single/parallel subagents
 lib/agent-runner.ts           # shared headless/multiplexer child-agent runner
 lib/*-agent-pane.ts           # tmux and Zellij pane adapters
+lib/marionette-integration.ts # Marionette routing/runtime coordinator
+lib/pibarm-events.ts          # versioned task, attention, and delegation contracts
 lib/pibarm-settings.ts        # merged Pi settings helper for pibarm namespace
 lib/obsidian-export.ts        # Obsidian Markdown session exporter
 scripts/agent-run.sh          # argv-safe pane process wrapper

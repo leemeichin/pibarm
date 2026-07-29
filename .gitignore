@@ -5,6 +5,8 @@ node_modules/
 .pi/agents/
 .pi/evals/
 .pi/watchers
+.pi/marionette/
+plans/.marionette/
 *.log
 .DS_Store
 .env

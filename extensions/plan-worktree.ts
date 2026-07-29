@@ -6,7 +6,7 @@ import { Type } from "typebox";
 import { join } from "node:path";
 import { registerChildAgentRunner } from "../lib/agent-runner.js";
 import { selectAgentModelRef } from "../lib/current-model.js";
-import { finishAgentTask, upsertAgentTask, updateTaskWidget } from "../lib/task-widget.js";
+import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
 import { clipHead, clipTail } from "../lib/tool-output.js";
 
 const PLAN_MODE_TOOLS = new Set([
@@ -696,35 +696,15 @@ export function isReadOnlyCommand(command: string): boolean {
     .every(isReadOnlySegment);
 }
 
-function looksLikePlan(text: string): boolean {
-  return /(^|\n)\s*(Plan|Proposed plan|Implementation plan)\s*:/i.test(text) || /(^|\n)\s*\d+\.\s+/.test(text);
-}
-
-function extractPlanSteps(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => /^\s*\d+[.)]\s+(.+?)\s*$/.exec(line)?.[1])
-    .filter((step): step is string => Boolean(step));
-}
-
-function assistantText(messages: any[]): string {
-  const last = [...messages].reverse().find((m) => m.role === "assistant" && Array.isArray(m.content));
-  if (!last) return "";
-  return last.content
-    .filter((c: any) => c.type === "text")
-    .map((c: any) => c.text)
-    .join("\n");
-}
-
-async function gitRoot(pi: ExtensionAPI): Promise<string> {
-  const rootResult = await pi.exec("git", ["rev-parse", "--show-toplevel"], { timeout: 10000 });
+async function gitRoot(pi: ExtensionAPI, cwd = process.cwd()): Promise<string> {
+  const rootResult = await pi.exec("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { timeout: 10000 });
   const root = rootResult.stdout.trim();
   if (!root || rootResult.code !== 0) throw new Error("Not inside a git repository");
   return root;
 }
 
-async function createWorktree(pi: ExtensionAPI, cwd: string, name: string, baseRef = "HEAD") {
-  const root = await gitRoot(pi);
+export async function createWorktree(pi: ExtensionAPI, cwd: string, name: string, baseRef = "HEAD") {
+  const root = await gitRoot(pi, cwd);
 
   const slug = slugify(name);
   const path = join(root, CONFIG_DIR_NAME, "wt", slug);
@@ -797,178 +777,8 @@ async function summarizeWorktree(pi: ExtensionAPI, path: string, statOnly = fals
   };
 }
 
-type PlanStatus = "captured" | "refining" | "approved";
-
 export default function planWorktree(pi: ExtensionAPI) {
   const runner = registerChildAgentRunner(pi);
-  let planMode = false;
-  let toolsBeforePlan: string[] | undefined;
-  let lastPlan = "";
-  let planSteps: string[] = [];
-  let planStatus: PlanStatus = "captured";
-  let planCapturedAt = 0;
-
-  function updatePlanWidget(ctx: ExtensionContext) {
-    if (!planMode || !lastPlan) {
-      ctx.ui.setWidget("pibarm-plan-steps", undefined);
-      return;
-    }
-    const status = planStatus === "approved" ? "approved" : planStatus === "refining" ? "refining" : "pending approval";
-    const steps = planSteps.length
-      ? planSteps.map((step, index) => `${index + 1}. ${step}`)
-      : [lastPlan.split("\n").find(Boolean) ?? "Captured plan"];
-    ctx.ui.setWidget("pibarm-plan-steps", [`Plan ${status}:`, ...steps]);
-  }
-
-  function persistPlan(status: PlanStatus = planStatus) {
-    if (!lastPlan) return;
-    pi.appendEntry("pibarm-plan", {
-      plan: lastPlan,
-      steps: planSteps,
-      status,
-      capturedAt: planCapturedAt || Date.now(),
-    });
-  }
-
-  function capturePlan(ctx: ExtensionContext, text: string) {
-    lastPlan = text;
-    planSteps = extractPlanSteps(text);
-    planStatus = "captured";
-    planCapturedAt = Date.now();
-    updatePlanWidget(ctx);
-    persistPlan("captured");
-  }
-
-  function markPlanApproved(ctx: ExtensionContext) {
-    planStatus = "approved";
-    persistPlan("approved");
-    updatePlanWidget(ctx);
-  }
-
-  async function refineCapturedPlan(ctx: ExtensionContext, feedback: string) {
-    if (!lastPlan) {
-      ctx.ui.notify("No captured plan to refine. Use /plan first.", "warning");
-      return;
-    }
-    enablePlanMode(ctx);
-    planStatus = "refining";
-    persistPlan("refining");
-    updatePlanWidget(ctx);
-    pi.sendUserMessage(
-      `Revise the captured plan based on the feedback below. Keep plan mode active, do not edit files, and return a complete revised plan that can be approved afterwards.\n\nCurrent captured plan:\n${lastPlan}\n\nFeedback/refinement request:\n${feedback}`,
-      { deliverAs: "followUp" },
-    );
-  }
-
-  function enablePlanMode(ctx: ExtensionContext) {
-    if (!toolsBeforePlan) toolsBeforePlan = pi.getActiveTools();
-    pi.setActiveTools([...PLAN_MODE_TOOLS]);
-    planMode = true;
-    ctx.ui.setStatus("pibarm-plan", "plan");
-    updatePlanWidget(ctx);
-    ctx.ui.notify(
-      "Plan mode enabled: only inspection and question tools are active; bash uses a strict allowlist.",
-      "info",
-    );
-  }
-
-  function disablePlanMode(ctx: ExtensionContext) {
-    if (toolsBeforePlan) pi.setActiveTools(toolsBeforePlan);
-    toolsBeforePlan = undefined;
-    planMode = false;
-    ctx.ui.setStatus("pibarm-plan", undefined);
-    ctx.ui.setWidget("pibarm-plan-steps", undefined);
-    ctx.ui.notify("Plan mode disabled.", "info");
-  }
-
-  pi.registerCommand("plan", {
-    description: "Enter eliciting read-only plan mode and ask for a plan",
-    handler: async (args, ctx) => {
-      enablePlanMode(ctx);
-      const task = args.trim();
-      if (task) {
-        pi.sendUserMessage(
-          `Plan this task. Ask clarifying questions first if needed. Do not edit files.\n\nTask: ${task}`,
-          { deliverAs: "followUp" },
-        );
-      }
-    },
-  });
-
-  pi.registerCommand("plan-mode", {
-    description: "Toggle read-only plan mode",
-    handler: async (_args, ctx) => (planMode ? disablePlanMode(ctx) : enablePlanMode(ctx)),
-  });
-
-  pi.registerCommand("plan-show", {
-    description: "Show the last captured plan and parsed steps",
-    handler: async (_args, ctx) => {
-      if (!lastPlan) {
-        ctx.ui.notify("No captured plan yet. Use /plan first.", "warning");
-        return;
-      }
-      const steps = planSteps.length
-        ? `\n\nParsed steps:\n${planSteps.map((step, i) => `${i + 1}. ${step}`).join("\n")}`
-        : "";
-      ctx.ui.notify(
-        `Status: ${planStatus}\n\n${lastPlan}${steps}\n\nNext: /approve-plan [active|worktree <name>] or /refine-plan <feedback>`,
-        "info",
-      );
-    },
-  });
-
-  async function executeCapturedPlan(ctx: ExtensionContext, worktreeName?: string) {
-    if (!lastPlan) {
-      ctx.ui.notify("No captured plan yet. Use /plan first.", "warning");
-      return;
-    }
-    markPlanApproved(ctx);
-    disablePlanMode(ctx);
-    if (worktreeName) {
-      const wt = await createWorktree(pi, ctx.cwd, worktreeName);
-      pi.sendUserMessage(
-        `Execute the approved plan in the isolated git worktree at ${wt.path}. Make all file changes under that path, not the active repo.\n\nApproved plan:\n${lastPlan}`,
-        { deliverAs: "followUp" },
-      );
-      return;
-    }
-    pi.sendUserMessage(`Execute the approved plan in the active checkout.\n\nApproved plan:\n${lastPlan}`, {
-      deliverAs: "followUp",
-    });
-  }
-
-  async function approvePlanCommand(args: string, ctx: ExtensionContext) {
-    const trimmed = args.trim();
-    if (!trimmed || /^active$/i.test(trimmed)) {
-      await executeCapturedPlan(ctx);
-      return;
-    }
-    const match = /^(?:worktree\s+)?(.+)/i.exec(trimmed);
-    if (match?.[1]) await executeCapturedPlan(ctx, match[1].trim());
-  }
-
-  pi.registerCommand("execute-plan", {
-    description: "Execute the last approved plan; add 'worktree <name>' to isolate changes",
-    handler: async (args, ctx) => {
-      const match = /^worktree\s+(.+)/i.exec(args.trim());
-      await executeCapturedPlan(ctx, match?.[1]);
-    },
-  });
-
-  pi.registerCommand("approve-plan", {
-    description: "Approve and execute the captured plan: /approve-plan [active|worktree <name>|<worktree-name>]",
-    handler: async (args, ctx) => approvePlanCommand(args, ctx),
-  });
-
-  pi.registerCommand("refine-plan", {
-    description: "Refine the captured plan and require re-approval: /refine-plan <feedback>",
-    handler: async (args, ctx) => {
-      const feedback =
-        args.trim() || (await ctx.ui.editor("Refine captured plan", "Describe what should change before approval:\n"));
-      if (feedback?.trim()) await refineCapturedPlan(ctx, feedback.trim());
-      else ctx.ui.notify("Plan retained unchanged. Use /approve-plan or /refine-plan when ready.", "info");
-    },
-  });
 
   pi.registerCommand("worktrees", {
     description: "List git worktrees for this repository",
@@ -1167,21 +977,25 @@ export default function planWorktree(pi: ExtensionAPI) {
     parameters: WORKTREE_AGENT_PARAMS,
     async execute(_id, params, signal, _update, ctx) {
       const wt = await createWorktree(pi, ctx.cwd, params.name, params.baseRef ?? "HEAD");
-      const modelSelection = selectAgentModelRef(ctx, params.model, params.task);
+      const delegated = collectDelegationContext(pi, { kind: "worktree", prompt: params.task, cwd: wt.path });
+      const modelSelection = selectAgentModelRef(ctx, params.model, delegated.prompt);
       const taskId = `worktree-agent:${params.name}`;
-      upsertAgentTask({
-        id: taskId,
-        label: `wt ${params.name}`,
-        status: "running",
-        session: modelLabel(modelSelection.model),
+      emitTaskEvent(pi, {
+        operation: "upsert",
+        task: {
+          id: taskId,
+          kind: "worktree",
+          label: `wt ${params.name}`,
+          status: "running",
+          session: modelLabel(modelSelection.model),
+        },
       });
-      updateTaskWidget(ctx);
       const result = await runner.run(
         {
           id: taskId,
-          prompt: params.task,
+          prompt: delegated.prompt,
           kind: "worktree",
-          cwd: wt.path,
+          cwd: delegated.cwd,
           stateCwd: ctx.cwd,
           model: modelSelection.model,
           timeoutMs: params.timeoutMs ?? 600000,
@@ -1190,9 +1004,19 @@ export default function planWorktree(pi: ExtensionAPI) {
         ctx,
       );
       const failed = result.code !== 0;
-      finishAgentTask(taskId, failed ? "failed" : "done", failed ? `exit ${result.code}` : undefined);
-      updateTaskWidget(ctx);
       const output = [result.stdout?.trim(), result.stderr?.trim()].filter(Boolean).join("\n\n--- stderr ---\n");
+      emitTaskEvent(pi, {
+        operation: "upsert",
+        task: {
+          id: taskId,
+          kind: "worktree",
+          label: `wt ${params.name}`,
+          status: failed ? "failed" : "done",
+          session: modelLabel(modelSelection.model),
+          detail: failed ? `exit ${result.code}` : "evidence returned",
+          evidence: clipTail(output).slice(0, 2_000) || `worktree agent ${failed ? "failed" : "completed"}`,
+        },
+      });
       const text = [output, result.attachCommand && `Attach: ${result.attachCommand}`].filter(Boolean).join("\n\n");
       if (failed) {
         throw new Error(`Worktree subagent failed (exit ${result.code}).${text ? `\n\n${clipTail(text)}` : ""}`);
@@ -1202,73 +1026,5 @@ export default function planWorktree(pi: ExtensionAPI) {
         details: { worktree: wt, modelSelection, result },
       };
     },
-  });
-
-  pi.on("tool_call", async (event) => {
-    if (!planMode) return;
-    if (!isPlanModeTool(event.toolName))
-      return { block: true, reason: "Plan mode permits only read-only inspection and question tools." };
-    if (event.toolName === "bash" && !isReadOnlyCommand(String((event.input as any).command ?? ""))) {
-      return {
-        block: true,
-        reason: "Plan mode blocks non-read-only bash commands. Use /execute-plan or create a worktree after approval.",
-      };
-    }
-  });
-
-  pi.on("before_agent_start", async () => {
-    if (!planMode) return;
-    const pending = lastPlan
-      ? `\n- A captured plan is ${planStatus}; if the user gives feedback, revise the full plan and require approval again before execution.\n- Current captured plan:\n${lastPlan}`
-      : "";
-    return {
-      message: {
-        customType: "pibarm-plan-mode",
-        display: false,
-        content: `PLAN MODE IS ACTIVE.\n- Do not modify files.\n- Prefer reading, inspection, mcporter discovery, and analysis.\n- If one decision is needed, call question. If multiple requirements are unclear, call elicit_plan_questions before presenting the final plan.\n- Present the final answer as a concise plan with risks, open questions, and validation steps.\n- Recommend whether execution should happen in a git worktree.${pending}`,
-      },
-    };
-  });
-
-  pi.on("agent_end", async (event, ctx) => {
-    if (!planMode || !ctx.hasUI) return;
-    const text = assistantText(event.messages as any[]);
-    if (!looksLikePlan(text)) return;
-    capturePlan(ctx, text);
-    const choice = await ctx.ui.select("Plan captured. What next?", [
-      "Approve: execute in a git worktree",
-      "Approve: execute in active checkout",
-      "Refine plan, then re-approve",
-      "Keep plan for later",
-    ]);
-    if (choice?.startsWith("Refine")) {
-      const refinement = await ctx.ui.editor("Refine captured plan", "Describe what should change before approval:\n");
-      if (refinement?.trim()) await refineCapturedPlan(ctx, refinement.trim());
-      else ctx.ui.notify("Plan retained unchanged. Use /approve-plan or /refine-plan when ready.", "info");
-    } else if (choice?.includes("worktree")) {
-      const name = await ctx.ui.input("Worktree name", "plan-work");
-      if (name?.trim()) await executeCapturedPlan(ctx, name.trim());
-      else ctx.ui.notify("Plan retained. Use /approve-plan worktree <name> when ready.", "info");
-    } else if (choice?.includes("active")) {
-      await executeCapturedPlan(ctx);
-    } else {
-      ctx.ui.notify("Plan retained. Use /approve-plan or /refine-plan when ready.", "info");
-    }
-  });
-
-  pi.on("session_start", async (_event, ctx) => {
-    // Restore from the active branch only, so plans from abandoned /tree or
-    // /fork branches don't come back.
-    const restored = ctx.sessionManager
-      .getBranch()
-      .filter(
-        (entry: { type: string; customType?: string }) => entry.type === "custom" && entry.customType === "pibarm-plan",
-      )
-      .pop() as { data?: { plan?: string; steps?: string[]; status?: PlanStatus; capturedAt?: number } } | undefined;
-    if (restored?.data?.plan) lastPlan = restored.data.plan;
-    if (restored?.data?.steps) planSteps = restored.data.steps;
-    if (restored?.data?.status) planStatus = restored.data.status;
-    if (restored?.data?.capturedAt) planCapturedAt = restored.data.capturedAt;
-    updatePlanWidget(ctx);
   });
 }

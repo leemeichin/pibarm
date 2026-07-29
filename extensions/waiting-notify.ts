@@ -1,12 +1,10 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { emitAttention, PIBARM_ATTENTION_CHANNEL, type PibarmAttentionEvent } from "../lib/pibarm-events.js";
 
 const QUESTION_TOOLS = new Set(["question", "elicit_plan_questions"]);
 const DEFAULT_COOLDOWN_SECONDS = 60;
 
 export function sanitizeOscField(value: string, maxChars = 180): string {
-  // Strip control bytes and the OSC field separator so tool-controlled text
-  // cannot shift escape-sequence fields, and slice by code points so
-  // multi-byte sequences are never cut in half.
   // oxlint-disable-next-line no-control-regex -- control bytes are matched deliberately
   const cleaned = value.replace(/[\u0000-\u001f\u007f;]/g, " ");
   return [...cleaned].slice(0, maxChars).join("");
@@ -19,7 +17,6 @@ export function cooldownMs(raw: string | undefined): number {
 }
 
 function isKitty(): boolean {
-  // kitty sets TERM=xterm-kitty and KITTY_WINDOW_ID, not TERM_PROGRAM.
   return (
     Boolean(process.env.KITTY_WINDOW_ID) ||
     /kitty/i.test(process.env.TERM ?? "") ||
@@ -33,37 +30,50 @@ async function nativeNotify(pi: ExtensionAPI, canWriteEscapes: boolean, title: s
     process.stdout.write(`\x1b]99;i=1:p=body;${body}\x1b\\`);
     return;
   }
-
   const terminalNotifier = process.env.PI_NOTIFY_TERMINAL_NOTIFIER;
   if (terminalNotifier) {
     await pi.exec(terminalNotifier, ["-title", title, "-message", body], { timeout: 5000 });
     return;
   }
-
   if (canWriteEscapes) process.stdout.write(`\x1b]777;notify;${title};${body}\x07`);
 }
 
 export default function waitingNotify(pi: ExtensionAPI) {
-  let lastNotification = 0;
+  let ctx: ExtensionContext | undefined;
+  const notified = new Map<string, number>();
 
-  pi.on("tool_execution_start", async (event, ctx) => {
-    if (!QUESTION_TOOLS.has(event.toolName)) return;
-
-    // In rpc/json modes stdout is the machine protocol channel; injected OSC
-    // bytes would corrupt it. terminal-notifier (a subprocess) is still fine.
+  pi.events.on(PIBARM_ATTENTION_CHANNEL, (value) => {
+    const event = value as PibarmAttentionEvent;
+    if (event?.version !== 1 || !ctx) return;
     const canWriteEscapes = ctx.mode === "tui" && process.stdout.isTTY === true;
     if (!canWriteEscapes && !process.env.PI_NOTIFY_TERMINAL_NOTIFIER) return;
-
     const now = Date.now();
-    if (now - lastNotification < cooldownMs(process.env.PI_NOTIFY_COOLDOWN_SECONDS)) return;
-    lastNotification = now;
+    if (now - (notified.get(event.id) ?? 0) < cooldownMs(process.env.PI_NOTIFY_COOLDOWN_SECONDS)) return;
+    notified.set(event.id, now);
+    void nativeNotify(pi, canWriteEscapes, sanitizeOscField(event.title), sanitizeOscField(event.body)).catch(
+      () => undefined,
+    );
+  });
 
-    const title = "Pi is waiting";
-    const body =
-      process.env.PI_NOTIFY_INCLUDE_QUESTION === "1"
-        ? sanitizeOscField(`${event.toolName}: ${JSON.stringify(event.args)}`)
-        : "A question is waiting for your input.";
+  pi.on("tool_execution_start", (event) => {
+    if (!QUESTION_TOOLS.has(event.toolName)) return;
+    emitAttention(pi, {
+      id: `question:${event.toolCallId}`,
+      kind: "question",
+      title: "Pi is waiting",
+      body:
+        process.env.PI_NOTIFY_INCLUDE_QUESTION === "1"
+          ? `${event.toolName}: ${JSON.stringify(event.args)}`
+          : "A question is waiting for your input.",
+    });
+  });
 
-    await nativeNotify(pi, canWriteEscapes, title, body).catch(() => undefined);
+  pi.on("session_start", (_event, current) => {
+    ctx = current;
+    notified.clear();
+  });
+  pi.on("session_shutdown", () => {
+    ctx = undefined;
+    notified.clear();
   });
 }

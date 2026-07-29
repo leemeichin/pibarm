@@ -9,11 +9,11 @@ Use this skill for complex work that benefits from explicit roles. If a named or
 
 ## Roles
 
-- Planner: read-only, asks clarifying questions, writes a concise plan, avoids file changes.
-- Elicitor: uses `elicit_plan_questions` to ask about scope, risks, tradeoffs, and execution location before approval.
-- Executor: implements approved changes, ideally in an isolated git worktree, runs checks, summarizes modified files.
+- Planner: read-only except for `marionette_draft`; authors a compiler-checked workflow and avoids project changes.
+- Elicitor: asks at most one round of questions that materially changes the workflow graph.
+- Executor: follows the bound `marionette_walk` projection in an isolated git worktree, runs checks, and records one evidence-based transition per phase.
 - Subagent: isolated research, verification, comparison, or implementation via `run_subagent`, `run_subagents`, or `run_worktree_agent`.
-- Todo tracker: use `todo_list` for prompts with multiple requested tasks; keep it short and mark items done as work completes. Todos and delegated agents appear together as horizontal pills in the shared task widget.
+- Todo tracker: use `todo_list` only for flat independent multi-task prompts. Stateful workflows, branches, loops, gates, long-running work, and delegated coordination use Marionette.
 - Watcher: use `watch_agent` when the user wants a sibling task to monitor a PR, review comments, checks, or external state while the parent Pi session continues. Watcher changes wake the parent model automatically. Start one without asking after opening or updating any draft/non-draft PR. Prefer Claude Code-style `goal` + `loop` fields; `task` remains accepted for simple cases.
 - Agent panes: standard subagent/worktree tools render in tmux or Zellij automatically when configured and available; no separate delegation API is needed.
 
@@ -22,12 +22,11 @@ Use this skill for complex work that benefits from explicit roles. If a named or
 - `/preset` lists presets from `.pi/agent-presets.json`.
 - `/preset planner` switches to the planner model/tools.
 - `/preset executor` switches to the executor model/tools.
-- `/plan <task>` enters read-only plan mode and asks for a plan.
-- `/plan-mode` toggles read-only plan mode.
-- `/approve-plan [active|worktree <name>]` approves and executes the captured plan.
-- `/refine-plan <feedback>` revises the captured plan and requires approval again.
-- `/execute-plan` executes the last captured plan in the active checkout.
-- `/execute-plan worktree <name>` executes the last captured plan in a repo-local git worktree.
+- `/plan <task>` forces Marionette draft mode; `/simple <request>` bypasses automatic routing once.
+- `/approve-plan [active|worktree <name>]` approves a validated draft and defaults to a worktree.
+- `/refine-plan <feedback>` rewrites and revalidates the pending draft.
+- `/marionette-show` shows the phase, frontier, progress, and recent runtime events.
+- `/marionette-decide` records a trusted human choice at an `@human` checkpoint.
 - `/agents`, `/agents-attach`, and `/agents-kill` inspect, focus, or stop managed agent panes.
 
 ## Delegation Guidance
@@ -39,7 +38,7 @@ Use `run_worktree_agent` when the subtask may modify files or should not affect 
 - run planner/reviewer/verifier subagents in parallel
 - produce a focused checklist
 
-Subagent and watcher prompts must include all necessary context. Do not assume they can see the active conversation. Subagents default to the current active model unless a `model` is set explicitly; simple-scope tasks may be downgraded to a lighter authenticated model by the parent-side heuristic. For PR follow-up, prefer `watch_agent` with a PR number/URL, a concise `goal`, and a `loop` that states when it may comment or push changes.
+Subagent and watcher prompts must include all necessary context. When a Marionette run is bound, pibarm appends only the current phase packet and execution root. Children return evidence and must not bind or advance the run. Subagents default to the current active model unless a `model` is set explicitly; simple-scope tasks may be downgraded to a lighter authenticated model by the parent-side heuristic. For PR follow-up, prefer `watch_agent` with a PR number/URL, a concise `goal`, and a `loop` that states when it may comment or push changes.
 
 For pane rendering:
 

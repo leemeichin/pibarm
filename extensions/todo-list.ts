@@ -1,20 +1,9 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import {
-  addTodos,
-  clearAgentTasks,
-  clearTodos,
-  getTodos,
-  markTodoDone,
-  restoreTodos,
-  setTodos,
-  taskSummaryLines,
-  todoLines,
-  todoSummary,
-  updateTaskWidget,
-  type TodoItem,
-} from "../lib/task-widget.js";
+import { emitTaskEvent } from "../lib/pibarm-events.js";
+import { classifyRequest } from "../lib/marionette-routing.js";
+import { getTasks, type TodoItem } from "../lib/task-widget.js";
 
 const TODO_PARAMS = Type.Object({
   action: StringEnum(["set", "add", "done", "list", "clear"] as const),
@@ -22,70 +11,84 @@ const TODO_PARAMS = Type.Object({
   index: Type.Optional(Type.Number({ description: "1-based todo index for action=done" })),
 });
 
-function looksMultiAsk(prompt: string): boolean {
-  const taskLines = prompt.split("\n").filter((line) => /^\s*(?:[-*]|\d+[.)])\s+\S/.test(line));
-  if (taskLines.length >= 2) return true;
-  return (
-    /\b(and then|also|after that)\b/i.test(prompt) &&
-    /\b(add|fix|update|change|implement|test|commit|push|check)\b/i.test(prompt)
+function todos() {
+  return getTasks("todo").map((task) => ({ text: task.label, done: task.status === "done" }));
+}
+
+function setTodoItems(pi: ExtensionAPI, items: string[], persist = true) {
+  emitTaskEvent(pi, { operation: "clear", kind: "todo", persist });
+  items.forEach((label, index) =>
+    emitTaskEvent(pi, {
+      operation: "upsert",
+      task: { id: `todo:${index + 1}`, kind: "todo", label, status: "pending" },
+      persist,
+    }),
   );
 }
 
 export default function todoListExtension(pi: ExtensionAPI) {
-  pi.registerCommand("tasks", {
-    description: "Show all todo and delegated agent tasks from the shared task widget",
-    handler: async (_args, ctx) => {
-      const lines = taskSummaryLines();
-      ctx.ui.notify(lines.length ? lines.join("\n") : "No active task widget items.", "info");
-    },
-  });
-
   pi.registerTool({
     name: "todo_list",
     label: "Todo List",
-    description: "Track a short todo list for prompts with multiple requested tasks.",
-    promptSnippet: "Track progress through multiple requested tasks",
+    description: "Track a short fallback checklist for flat, independent multi-task prompts.",
+    promptSnippet: "Track flat multi-task requests that do not need workflow orchestration",
     promptGuidelines: [
-      "Use todo_list when the user asks for multiple tasks in one prompt: set the list before starting, mark items done as they complete, and keep it short. The shared task widget updates in place with horizontal todo/agent pills; do not repeat the list in prose unless the user asks.",
+      "Use todo_list only for flat independent multi-task requests; use Marionette for stateful workflows, branches, loops, gates, long-running work, or delegated coordination.",
     ],
     parameters: TODO_PARAMS,
-    async execute(_id, params, _signal, _update, ctx) {
-      if (params.action === "set") setTodos(params.items ?? []);
-      if (params.action === "add") addTodos(params.items ?? []);
-      if (params.action === "done" && params.index) markTodoDone(params.index);
-      if (params.action === "clear") {
-        clearTodos();
-        clearAgentTasks();
+    async execute(_id, params) {
+      const current = getTasks("todo");
+      if (params.action === "set") setTodoItems(pi, params.items ?? []);
+      if (params.action === "add") {
+        const start = current.length;
+        (params.items ?? []).forEach((label, index) =>
+          emitTaskEvent(pi, {
+            operation: "upsert",
+            task: { id: `todo:${start + index + 1}`, kind: "todo", label, status: "pending" },
+          }),
+        );
       }
-      updateTaskWidget(ctx);
-      const todos = getTodos();
+      if (params.action === "done" && params.index) {
+        const task = getTasks("todo")[params.index - 1];
+        if (task) emitTaskEvent(pi, { operation: "upsert", task: { ...task, status: "done" } });
+      }
+      if (params.action === "clear") emitTaskEvent(pi, { operation: "clear", kind: "todo" });
+      const snapshot = todos();
+      const done = snapshot.filter((item) => item.done).length;
       const text =
         params.action === "list"
-          ? todos.length
-            ? todoLines().join("\n")
+          ? snapshot.length
+            ? snapshot.map((item, index) => `${item.done ? "✓" : "○"} ${index + 1}. ${item.text}`).join("\n")
             : "No todos."
-          : todos.length
-            ? `Todo updated: ${todoSummary()}`
+          : snapshot.length
+            ? `Todo updated: ${done}/${snapshot.length}`
             : "Todos cleared.";
-      return { content: [{ type: "text", text }], details: { todos } };
+      return { content: [{ type: "text", text }], details: { todos: snapshot } };
     },
   });
 
   pi.on("before_agent_start", (event) => {
-    if (!looksMultiAsk(event.prompt)) return;
+    if (classifyRequest(event.prompt) !== "todo") return;
     return {
-      systemPrompt: `${event.systemPrompt}\n\nWhen the user asks for multiple tasks in one prompt, call todo_list(action=set) with a short checklist before starting and todo_list(action=done) as each item completes. The shared task widget updates in place with horizontal todo/agent pills; don't repeat the list in your normal response unless asked.`,
+      systemPrompt: `${event.systemPrompt}\n\nThis is a flat multi-task request, not a stateful workflow. Use todo_list(action=set) with a short checklist before starting and mark items done as they complete.`,
     };
   });
 
   pi.on("session_start", (_event, ctx) => {
-    // Module state outlives /new, /resume, and branch switches; rebuild the
-    // widget from the active session branch instead of showing stale todos.
-    clearTodos();
-    clearAgentTasks();
+    if (getTasks("todo").length) return;
     const restored = latestTodoSnapshot(ctx);
-    if (restored) restoreTodos(restored);
-    updateTaskWidget(ctx);
+    if (restored) {
+      setTodoItems(
+        pi,
+        restored.map((item) => item.text),
+        false,
+      );
+      restored.forEach((item, index) => {
+        if (!item.done) return;
+        const task = getTasks("todo")[index];
+        if (task) emitTaskEvent(pi, { operation: "upsert", task: { ...task, status: "done" }, persist: false });
+      });
+    }
   });
 }
 
@@ -99,10 +102,8 @@ function latestTodoSnapshot(ctx: ExtensionContext): TodoItem[] | undefined {
     if (entry.type !== "message") continue;
     const message = entry.message;
     if (message?.role !== "toolResult" || message.toolName !== "todo_list") continue;
-    const todos = message.details?.todos;
-    if (Array.isArray(todos)) {
-      return todos.filter((item): item is TodoItem => Boolean(item) && typeof (item as TodoItem).text === "string");
-    }
+    const value = message.details?.todos;
+    if (Array.isArray(value))
+      return value.filter((item): item is TodoItem => Boolean(item) && typeof (item as TodoItem).text === "string");
   }
-  return undefined;
 }

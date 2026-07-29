@@ -40,9 +40,14 @@ describe("mergePibarmSettings", () => {
     expect(settings.obsidian?.autoSync).toBe(true);
   });
 
-  test("reads automatic agent-pane settings", () => {
-    const settings = mergePibarmSettings({ pibarm: { agentPanes: { multiplexer: "zellij" } } }, {}, false);
+  test("reads automatic agent-pane and Marionette settings", () => {
+    const settings = mergePibarmSettings(
+      { pibarm: { agentPanes: { multiplexer: "zellij" }, marionette: { routing: "auto", human: "reviewer" } } },
+      {},
+      false,
+    );
     expect(settings.agentPanes?.multiplexer).toBe("zellij");
+    expect(settings.marionette).toEqual({ routing: "auto", human: "reviewer" });
   });
 });
 
@@ -79,6 +84,7 @@ describe("pibarm settings editor", () => {
     await updatePibarmSettings(path, [
       { path: ["git", "commitTrailer"], value: false },
       { path: ["obsidian", "debounceMs"], value: 500 },
+      { path: ["marionette", "routing"], value: "auto" },
     ]);
 
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
@@ -87,6 +93,7 @@ describe("pibarm settings editor", () => {
         future: { kept: true },
         git: { other: "kept", commitTrailer: false },
         obsidian: { debounceMs: 500 },
+        marionette: { routing: "auto" },
       },
     });
     expect(await readdir(directory)).toEqual(["settings.json"]);

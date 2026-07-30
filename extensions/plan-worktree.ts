@@ -9,22 +9,6 @@ import { selectAgentModelRef } from "../lib/current-model.js";
 import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
 import { clipHead, clipTail } from "../lib/tool-output.js";
 
-const PLAN_MODE_TOOLS = new Set([
-  "read",
-  "bash",
-  "grep",
-  "find",
-  "ls",
-  "mcporter_list",
-  "mcporter_resource",
-  "question",
-  "elicit_plan_questions",
-]);
-
-export function isPlanModeTool(toolName: string) {
-  return PLAN_MODE_TOOLS.has(toolName);
-}
-
 const PLAN_OPTION = Type.Union([
   Type.String(),
   Type.Object({
@@ -667,33 +651,6 @@ function modelLabel(model: string | undefined) {
       .pop()
       ?.replace(/^claude-/, "") ?? "default"
   );
-}
-
-const SIMPLE_READ_SEGMENT = /^(pwd|ls|rg|grep|cat|head|tail|wc)(?:\s|$)/;
-const READ_ONLY_GIT_SEGMENT =
-  /^(?:git\s+(?:status|diff|log|show|rev-parse)(?:\s|$)|git\s+worktree\s+list(?:\s|$)|git\s+branch(?:\s+(?:-a|-r|-v|-vv|--list|--show-current))?\s*$)/;
-
-function isReadOnlySegment(segment: string) {
-  if (SIMPLE_READ_SEGMENT.test(segment)) {
-    return !/^rg(?:\s|$)/.test(segment) || !/(?:^|\s)--(?:pre|hostname-bin)(?:=|\s|$)/.test(segment);
-  }
-  if (!READ_ONLY_GIT_SEGMENT.test(segment)) return false;
-  return !/(?:^|\s)--(?:output|ext-diff|textconv)(?:=|\s|$)/.test(segment);
-}
-
-export function isReadOnlyCommand(command: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed) return true;
-  // Shell substitutions and redirections can execute code or write even when
-  // the leading command looks read-only.
-  if (/[`<>]|\$\(/.test(trimmed)) return false;
-  // Do not admit commands with their own execution/write languages (find,
-  // awk, sed). Pi's dedicated read-only tools cover those inspection cases.
-  return trimmed
-    .split(/[\n;&|]+/)
-    .map((segment) => segment.trim())
-    .filter(Boolean)
-    .every(isReadOnlySegment);
 }
 
 async function gitRoot(pi: ExtensionAPI, cwd = process.cwd()): Promise<string> {

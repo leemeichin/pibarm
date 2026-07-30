@@ -1,8 +1,8 @@
 {
-  "extensions": ["../extensions", "../node_modules/marionette/src/pi-extension.ts"],
-  "skills": ["../skills", "../node_modules/marionette/skills"],
+  "extensions": ["../extensions"],
+  "skills": ["../skills"],
   "prompts": ["../prompts"],
   "enableSkillCommands": true,
   "theme": "pibarm-light/pibarm-dark",
-  "packages": ["git:github.com/DietrichGebert/ponytail"]
+  "packages": ["git:github.com/DietrichGebert/ponytail", "git:github.com/leemeichin/marionette"]
 }

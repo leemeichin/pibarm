@@ -115,10 +115,14 @@ async function main() {
   try {
     const settings = JSON.parse(await readFile(resolve(root, ".pi/settings.json"), "utf8"));
     const packages = settings.packages ?? [];
-    const ponytail = "git:github.com/DietrichGebert/ponytail";
-    if (packages.some((pkg) => String(pkg) === ponytail || String(pkg).startsWith(`${ponytail}@`)))
-      ok(".pi/settings.json", "ponytail package configured");
-    else warn(".pi/settings.json", "ponytail package is not configured");
+    for (const [name, spec] of [
+      ["ponytail", "git:github.com/DietrichGebert/ponytail"],
+      ["marionette", "git:github.com/leemeichin/marionette"],
+    ]) {
+      if (packages.some((pkg) => String(pkg) === spec || String(pkg).startsWith(`${spec}@`)))
+        ok(".pi/settings.json", `${name} package configured`);
+      else warn(".pi/settings.json", `${name} package is not configured`);
+    }
   } catch (error) {
     fail(".pi/settings.json", `could not parse: ${error.message}`);
   }

@@ -58,13 +58,12 @@ function fakeRuntime() {
 }
 
 describe("Marionette request routing", () => {
-  test("bundles one exact Marionette commit and exposes its Pi resources", () => {
+  test("keeps Marionette optional instead of bundling a second copy", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    expect(pkg.dependencies.marionette).toMatch(
-      /^git\+https:\/\/github\.com\/leemeichin\/marionette\.git#[0-9a-f]{40}$/,
-    );
-    expect(pkg.pi.extensions).toContain("./node_modules/marionette/src/pi-extension.ts");
-    expect(pkg.pi.skills).toContain("./node_modules/marionette/skills");
+    expect(pkg.dependencies?.marionette).toBeUndefined();
+    expect(pkg.bundledDependencies ?? []).not.toContain("marionette");
+    expect(pkg.pi.extensions).not.toContain("./node_modules/marionette/src/pi-extension.ts");
+    expect(pkg.pi.skills).not.toContain("./node_modules/marionette/skills");
   });
 
   test("routes stateful control flow to Marionette and flat lists to todo fallback", () => {
@@ -73,34 +72,46 @@ describe("Marionette request routing", () => {
     expect(classifyRequest("Explain this function")).toBe("simple");
   });
 
-  test("/plan enables a read-only draft toolset and blocks project writes", async () => {
+  test("automatic routing asks the standalone extension to enter draft mode", async () => {
     const fake = fakeRuntime();
-    await fake.commands.get("plan").handler("build and gate a rollout", fake.ctx);
-    expect(fake.active()).toContain("marionette_draft");
-    expect(fake.active()).not.toContain("edit");
-    expect(fake.sent[0]).toContain("Do not execute it yet");
-
-    const before = await fake.hooks.get("before_agent_start")![0]({ systemPrompt: "base", prompt: "task" }, fake.ctx);
-    expect(before.systemPrompt).toContain("MARIONETTE DRAFT MODE IS ACTIVE");
-    const blocked = await fake.hooks.get("tool_call")![0]({ toolName: "write", input: {} });
-    expect(blocked).toMatchObject({ block: true });
+    const requests: unknown[] = [];
+    fake.pi.events.emit("marionette:ready:v1", {
+      protocol: "1.3.0",
+      getBinding: () => null,
+      getExecution: () => null,
+      startDraft: async (request: unknown) => requests.push(request),
+      execute: async () => ({ kind: "runtime.result" }),
+    });
+    await fake.hooks.get("input")![0](
+      {
+        source: "interactive",
+        text: "Migrate auth, retry twice, and ask for approval before rollout",
+      },
+      fake.ctx,
+    );
+    expect(requests).toEqual([
+      {
+        prompt: "Migrate auth, retry twice, and ask for approval before rollout",
+        triggerTurn: false,
+      },
+    ]);
+    expect(fake.commands.size).toBe(0);
   });
 
   test("bound projections enrich delegated agents without giving them traversal authority", async () => {
     const fake = fakeRuntime();
     let bound = true;
     const api = {
-      protocol: "1.1.0",
+      protocol: "1.3.0",
       getBinding: () => (bound ? { planFile: "/repo/plan.mar", runId: "run-1" } : null),
-      bind: async () => ({}),
-      unbind: async () => ({}),
+      getExecution: () => ({ executionRoot: "/repo/.pi/wt/plan", target: "worktree" }),
+      startDraft: async () => {},
       execute: async () => ({ kind: "runtime.result" }),
-      humanChoose: async () => ({}),
     };
     fake.pi.events.emit("marionette:ready:v1", api);
     for (const handler of fake.hooks.get("session_start") ?? []) await handler({ reason: "startup" }, fake.ctx);
     fake.pi.events.emit("marionette:event:v1", {
-      protocol: "1.1.0",
+      protocol: "1.3.0",
       kind: "runtime.result",
       projection: {
         runId: "run-1",

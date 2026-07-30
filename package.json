@@ -24,9 +24,6 @@
     "check:pi-latest": "node scripts/check-pi-latest.mjs",
     "list": "find extensions skills prompts -maxdepth 3 -type f | sort"
   },
-  "dependencies": {
-    "marionette": "git+https://github.com/leemeichin/marionette.git#183befa520cee1d15509c5ef3cf4c2fc04fdc25d"
-  },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "0.81.0",
     "@types/node": "^22.0.0",
@@ -38,18 +35,13 @@
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
   },
-  "bundledDependencies": [
-    "marionette"
-  ],
   "packageManager": "bun@1.3.13",
   "pi": {
     "extensions": [
-      "./extensions",
-      "./node_modules/marionette/src/pi-extension.ts"
+      "./extensions"
     ],
     "skills": [
-      "./skills",
-      "./node_modules/marionette/skills"
+      "./skills"
     ],
     "prompts": [
       "./prompts"

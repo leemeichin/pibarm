@@ -21,7 +21,7 @@ Use from another project:
 pi install git@github.com:leemeichin/pibarm.git
 ```
 
-Pi installs the package and loads its extensions/skills on startup after you trust the project.
+Marionette is an opinionated companion package, not a pibarm dependency. Like Ponytail, it is declared through Pi's package settings and loaded independently. Marionette owns planning, review, approval, and traversal; pibarm detects its stable extension API and adds automatic routing, task pills, notifications, and delegation context.
 
 For local development or to customize config, clone this repo and run setup:
 
@@ -47,12 +47,12 @@ Architecture findings and measurement rules live in [`docs/agent-efficacy.md`](d
 
 ## External pi packages
 
-This project asks Pi to load Ponytail from `.pi/settings.json` and carries Marionette as a pinned bundled Git dependency:
+This project asks Pi to load Ponytail and Marionette from `.pi/settings.json`. Marionette is deliberately **not** a pibarm dependency: Pi installs it as an independent package so there is one extension implementation and one update stream.
 
 - `git:github.com/DietrichGebert/ponytail`
-- `git+https://github.com/leemeichin/marionette.git#183befa520cee1d15509c5ef3cf4c2fc04fdc25d`
+- `git:github.com/leemeichin/marionette`
 
-The package manifest exposes Marionette's extension and skills from `node_modules`, so projects installing pibarm receive the same reviewed commit without separate setup. Pi installs missing project packages automatically on startup after the project is trusted. To reconcile/update packages later:
+pibarm's thin adapter is inert when Marionette is absent and discovers it at runtime when installed. Pi installs missing project packages automatically on startup after the project is trusted. To reconcile/update packages later:
 
 ```bash
 pi update --extensions
@@ -187,14 +187,14 @@ Agent command execution is shell-first and fail-fast: prefer direct Unix tools, 
 
 ## Tools exposed to the agent
 
-Most custom tools are registered but deferred. `search_tools`, `question`, `elicit_plan_questions`, and the flat `todo_list` fallback start active. The Marionette adapter activates `marionette_draft` only in draft mode and `marionette_walk` only while a run is bound. `search_tools` enables matching code-intelligence, forge, MCP, delegation, worktree, watcher, or repository groups additively.
+Most custom tools are registered but deferred. `search_tools`, `question`, `elicit_plan_questions`, and the flat `todo_list` fallback start active. The separately installed Marionette extension activates `marionette_draft` only in draft mode and `marionette_walk` only while a run is bound. `search_tools` enables matching code-intelligence, forge, MCP, delegation, worktree, watcher, or repository groups additively.
 
 | Tool                      | Purpose                                                                                                                                                           |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `search_tools`            | Find and enable registered pibarm tools for a task.                                                                                                               |
 | `elicit_plan_questions`   | Ask several planning questions before finalizing/executing a plan, with rich TUI inputs for free text, select, multi-select, confirm/boolean, and number answers. |
 | `question`                | Ask one focused question with optional choices.                                                                                                                   |
-| `marionette_draft`        | Compiler-check and atomically write a `.mar` workflow, returning its summary and Mermaid graph.                                                                   |
+| `marionette_draft`        | Compiler-check and atomically write a `.mar` workflow, show it immediately, and return compact, Mermaid, and SVG review resources.                                |
 | `marionette_walk`         | Read/advance the authoritative bound run; remains agent-bound and cannot take human choices.                                                                      |
 | `code_intel`              | Query definitions, references, hover details, symbols, and diagnostics through managed Serena language servers.                                                   |
 | `create_git_worktree`     | Create an isolated repo-local git worktree and branch.                                                                                                            |
@@ -281,7 +281,7 @@ It accepts either legacy `task` or Claude Code-style `goal` + `loop`. Each detec
 
 The deterministic router selects Marionette for stateful workflows: dependent phases, branches, loops, human gates, migrations/rollouts, long-running watches, or delegated coordination. Ambiguous requests default to the simple path. Flat independent lists use `todo_list`.
 
-Draft mode permits only inspection, questions, and `marionette_draft`; mutating shell commands and project writes remain blocked. Valid drafts are stored under ignored `.pi/marionette/` unless `/plan --project` explicitly targets `plans/`. The compiler result supplies the review summary and graph, then Pi asks for approval, refinement, or deferral.
+The standalone Marionette extension owns draft policy and commands. Draft mode permits only inspection, questions, and `marionette_draft`; mutating shell commands and project writes remain blocked. Valid drafts are stored under ignored `.pi/marionette/` unless `/plan --project` explicitly targets `plans/`. The complete review appears immediately, with sibling Mermaid and SVG files available for an agent to open in another pane or application; Pi then asks for approval, refinement, or deferral. pibarm only supplies routing and projects Marionette events into its shared task/attention surfaces.
 
 Configure routing globally or in a trusted project:
 
@@ -471,7 +471,7 @@ Available skill commands:
 AGENTS.md                     # single always-on project instruction source
 SECURITY.md                   # local security policy
 extensions/prompt-context.ts  # keep worktree prompt context inside its git root
-extensions/marionette.ts      # automatic routing, approval, runtime/UI adapter
+extensions/marionette.ts      # thin optional bridge to standalone Marionette
 extensions/plan-worktree.ts   # elicitation and worktree tools
 extensions/task-events.ts     # event-sourced shared task widget
 extensions/question.ts        # single-question user prompt tool
@@ -490,7 +490,7 @@ extensions/usage-limit-status.ts # statusline warning when provider usage limits
 extensions/agent-presets.ts   # presets and single/parallel subagents
 lib/agent-runner.ts           # shared headless/multiplexer child-agent runner
 lib/*-agent-pane.ts           # tmux and Zellij pane adapters
-lib/marionette-integration.ts # Marionette routing/runtime coordinator
+lib/marionette-integration.ts # routing + pibarm event/delegation projection
 lib/pibarm-events.ts          # versioned task, attention, and delegation contracts
 lib/pibarm-settings.ts        # merged Pi settings helper for pibarm namespace
 lib/obsidian-export.ts        # Obsidian Markdown session exporter

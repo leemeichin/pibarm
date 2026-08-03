@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { multiplexerCandidates, normalizeAgentPanesSettings, registerChildAgentRunner } from "../lib/agent-runner.js";
+import {
+  buildAgentPaneCommand,
+  multiplexerCandidates,
+  normalizeAgentPanesSettings,
+  registerChildAgentRunner,
+} from "../lib/agent-runner.js";
 
 const originalEnvironment = {
   PATH: process.env.PATH,
@@ -52,6 +57,19 @@ describe("automatic agent panes", () => {
     expect(multiplexerCandidates(policy, { TMUX: "/tmp/tmux", TMUX_PANE: "%1" })).toEqual(["tmux"]);
     expect(multiplexerCandidates(policy, {})).toEqual(["tmux", "zellij"]);
     expect(multiplexerCandidates({ ...policy, multiplexer: "zellij" }, {})).toEqual(["zellij"]);
+  });
+
+  test("runs the pane renderer with Bun instead of the standalone Pi executable", () => {
+    const command = buildAgentPaneCommand(
+      { id: "review", prompt: "inspect the change", kind: "subagent", cwd: "/project", timeoutMs: 10_000 },
+      "/project/.pi/agents/review.log",
+      "/project/.pi/agents/review.status",
+    );
+    const renderer = command.findIndex((part) => part.endsWith("/agent-render.mjs"));
+
+    expect(renderer).toBeGreaterThan(0);
+    expect(command[renderer - 1]).toBe("bun");
+    expect(command[renderer - 1]).not.toBe(process.execPath);
   });
 
   test("runs and cleans up an agent in a detached Zellij session", async () => {

@@ -72,7 +72,7 @@ function scriptPath(name: string) {
   return fileURLToPath(new URL(`../scripts/${name}`, import.meta.url));
 }
 
-function paneCommand(options: AgentRunOptions, logPath: string, statusPath: string) {
+export function buildAgentPaneCommand(options: AgentRunOptions, logPath: string, statusPath: string) {
   const id = paneSlug(options.id);
   const command = ["pi", "--name", `agent-${id}`, "--mode", "json", "--no-session"];
   if (options.model) command.push("--model", options.model);
@@ -84,7 +84,10 @@ function paneCommand(options: AgentRunOptions, logPath: string, statusPath: stri
     id,
     logPath,
     statusPath,
-    process.execPath,
+    // The installed Pi binary is a standalone Bun executable, so process.execPath
+    // points back to `pi`, not to a general-purpose JavaScript runtime. Invoke the
+    // renderer through the separately installed Bun runtime instead.
+    "bun",
     scriptPath("agent-render.mjs"),
     ...command,
   ];
@@ -252,7 +255,7 @@ class ChildAgentRunner {
       const pane = await adapter.create({
         id: options.id,
         cwd: options.cwd,
-        command: paneCommand(options, logPath, statusPath),
+        command: buildAgentPaneCommand(options, logPath, statusPath),
         sessionCwd: ctx.cwd,
         sessionId: ctx.sessionManager.getSessionId(),
       });

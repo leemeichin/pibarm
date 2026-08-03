@@ -2,7 +2,7 @@
   "name": "pibarm",
   "version": "0.1.0",
   "private": true,
-  "description": "Pi skills and extensions for MCP CLI wrappers, agent orchestration, model presets, planning, execution, and subagents.",
+  "description": "Pi skills, extensions, and an authenticated runtime host for planning, execution, delegation, and remote session adoption.",
   "keywords": [
     "agent-skills",
     "mcp",
@@ -10,6 +10,9 @@
     "pi-package"
   ],
   "license": "MIT",
+  "bin": {
+    "pibarmd": "./host/main.ts"
+  },
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
@@ -17,6 +20,7 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "test": "bun test tests",
+    "host": "bun host/main.ts",
     "doctor": "node scripts/doctor.mjs",
     "setup": "node scripts/doctor.mjs --write",
     "audit:prompt": "bun scripts/prompt-audit.ts",

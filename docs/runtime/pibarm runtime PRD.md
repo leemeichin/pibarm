@@ -19,7 +19,7 @@ next: "[[pibarm runtime design]]"
 
 pibarm today is a set of pi extensions and skills that make agent work safer and more legible in a terminal: plan first, execute in worktrees, multiplex visible agents through tmux or Zellij, watch PRs in the background, and keep a durable Obsidian record. Its visible agent panes are terminal-independent, but the overall product still assumes a TTY and local shell.
 
-This PRD proposes the **pibarm runtime**: the same agent runtime environment lifted out of the CLI behind an ACP-compatible client boundary so it can be driven from a **web client** and a **native desktop app** (macOS first), with native UX affordances instead of terminal emulation. Everything the TUI can do — multiplexing, planning, elicitation, worktrees, watchers, presets, subagents, forge operations — must be doable from web and desktop, and each surface should do it in the way that surface does best.
+This PRD proposes the **pibarm runtime**: the same agent runtime environment lifted out of the CLI behind a small authenticated pibarm protocol so it can be driven from a **web client** and a **native desktop app** (macOS first), with native UX affordances instead of terminal emulation. Everything the TUI can do — multiplexing, planning, elicitation, worktrees, watchers, presets, subagents, forge operations — must be doable from web and desktop, and each surface should do it in the way that surface does best.
 
 The second pillar is **deep forge integration**. Not GitHub alone: GitHub and SourceHut as first-class peers, with the AGit push protocol (Forgejo, Gitea, and anything else that speaks it) as a fast follow. Deep means the forge is a workspace, not a status line: review inboxes, inline review authoring, CI log triage, and tickets that feed straight into plan mode.
 
@@ -76,7 +76,7 @@ Most of these remain welded to a terminal. Agent panes now use small tmux/Zellij
 2. **Keyboard-grade everywhere.** The TUI sets the bar: every action reachable without a pointer; a command palette on every surface mirroring the slash commands.
 3. **Safety travels with the session.** Plan-mode restrictions, permission gates, and worktree isolation are runtime-enforced, so no client can accidentally offer a weaker sandbox.
 4. **The forge is a first-class workspace.** Forge state is data in the runtime, not text in a status line.
-5. **Standard core, boring extensions.** ACP JSON-RPC for agent sessions, `_pibarm/*` for runtime-specific capabilities, Pi session entries for conversation replay, and a narrow host journal for operational replay/audit. WebSocket remains a documented custom transport until ACP standardizes remote transport.
+5. **Small core, boring messages.** The versioned pibarm host protocol follows Pi RPC semantics where useful and adds authenticated multi-client adoption, Pi session entries for conversation replay, and a narrow host journal for operational replay/audit. ACP is deferred until a concrete generic client requires an adapter.
 
 ## Feature requirements
 
@@ -206,7 +206,7 @@ Stage 3 (GitHub issues) will be cut from [[roadmap and issue seeds]] once the de
 ## Open questions
 
 - [ ] **"SourceForge" vs SourceHut.** The request said SourceForge; pibarm already integrates SourceHut (`hut`, builds.sr.ht) and every existing forge tool assumes it. This PRD assumes **SourceHut** was meant. If SourceForge (the classic forge) is genuinely intended, it becomes a new adapter with a much thinner API surface — flag before M4.
-- [ ] ACP remote transport: when the Streamable HTTP/WebSocket RFD is ratified, does its lifecycle fully replace the custom WebSocket adapter or only its framing?
+- [ ] ACP interoperability: which concrete generic editor/client justifies an adapter, and which host capabilities remain pibarm-specific?
 - [ ] macOS distribution: direct download + Sparkle vs App Store. Leaning direct; recorded in [[macos app]].
 - [ ] AGit servers to certify against: Forgejo (Codeberg) first? Gitea cloud? Both claim protocol compatibility but diverge in API.
 

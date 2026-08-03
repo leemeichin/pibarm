@@ -45,6 +45,20 @@ bun run check:pi-latest    # compare the development pin with npm latest
 
 Architecture findings and measurement rules live in [`docs/agent-efficacy.md`](docs/agent-efficacy.md).
 
+## Runtime host (M1)
+
+Start the headless host during development with:
+
+```bash
+bun run host
+```
+
+`pibarmd` embeds one Pi `AgentSessionRuntime` per session and listens on `~/.pi/pibarm/pibarm.sock` plus `ws://127.0.0.1:43121/ws`. The Unix socket is `0600`; WebSocket clients authenticate through `host.hello` using the generated `~/.pi/pibarm/host-token`, also `0600`. Set `PIBARM_HOME`, `PIBARM_HOST`, `PIBARM_PORT`, `PIBARM_SOCKET`, or comma-separated `PIBARM_ALLOWED_ORIGINS` to override defaults.
+
+The [pibarm host protocol](docs/runtime/host%20protocol.md) is intentionally small and follows Pi RPC semantics where useful. It adds authenticated client identity, multi-session adoption, and Pi-entry plus operational-journal replay. ACP is deferred until a concrete generic client needs an adapter. Cloudflare Tunnel, Tailscale Serve, and SSH remain user-managed proxies; the host token is still required behind them.
+
+Obsidian remains an optional Pi extension and is not part of `pibarmd`.
+
 ## External pi packages
 
 This project asks Pi to load Ponytail and Marionette from `.pi/settings.json`. Marionette is deliberately **not** a pibarm dependency: Pi installs it as an independent package so there is one extension implementation and one update stream.
@@ -494,6 +508,11 @@ lib/marionette-integration.ts # routing + pibarm event/delegation projection
 lib/pibarm-events.ts          # versioned task, attention, and delegation contracts
 lib/pibarm-settings.ts        # merged Pi settings helper for pibarm namespace
 lib/obsidian-export.ts        # Obsidian Markdown session exporter
+host/main.ts                  # pibarmd Bun entry point
+host/gateway.ts               # loopback WebSocket + private Unix-socket gateway
+host/session-host.ts          # persistent embedded Pi session ownership/adoption
+host/journal.ts               # bounded operational journal and replay
+host/protocol.ts              # versioned first-party host protocol types
 scripts/agent-run.sh          # argv-safe pane process wrapper
 scripts/agent-render.mjs      # readable live transcript for agent panes
 skills/*/SKILL.md             # progressive-disclosure workflows

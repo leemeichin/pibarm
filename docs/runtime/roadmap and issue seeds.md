@@ -40,8 +40,8 @@ The SourceHut reading of the PRD's open question is baked into the M4 epic (flag
 Exit: a session runs plan → elicit → approve → worktree-execute entirely through the host with no TUI attached; CLI attaches and detaches without loss.
 
 - Pi `AgentSessionRuntime` adapter spike against the documented SDK exit criteria — **first, everything gates on it**
-- ACP stdio adapter + conformance fixtures for the supported standard subset
-- `pibarmd` skeleton: gateway, token auth, ACP initialization + `_meta.pibarm` capability handshake
+- pibarm host-protocol types + conformance fixtures for the supported session subset
+- `pibarmd` skeleton: Unix/WebSocket gateway, token auth, `host.hello` capability handshake
 - operational journal writer/reader + bounded sidecars; Pi-entry replay by stable id
 - session manager lifecycle with Pi-entry and host-sequence cursors
 - plan/elicitation extraction from `plan-worktree.ts`
@@ -57,7 +57,7 @@ Exit: every P0 web row in the [[parity matrix]] works against a localhost host.
 
 - #44 thin vertical slice: trusted repo, start run, stream/reconnect, worktree diff, approve + merge/PR handoff
 - static serving + bearer-to-session-cookie browser auth handshake
-- custom ACP WebSocket adapter behind the standard-independent transport interface
+- browser host-protocol client over the existing authenticated WebSocket transport
 - two-cursor replay store (Pi entries + host operational events + live tails/blob expansion)
 - session view: transcript, bounded tool rows, input, mode banner
 - elicitation forms (all types)

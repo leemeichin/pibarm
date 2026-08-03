@@ -39,8 +39,8 @@ Recommendation: build that slice as the first M1/M2 integration, using the local
 
 - React + **pibarm-ds** (`packages/pibarm-ds`) — the design system already ships the exact vocabulary this app needs: `StatusLine`, `TaskPill`, `Terminal`, `Badge` (including terminal-native variants), `Callout`, `CommandRow`, tokens, fonts, dark/light. Per `.design-sync/conventions.md`: tokens for layout glue, `pib-*` classes belong to components, no utility framework.
 - Vite build, output embedded into the host package. No SSR — it is a socket-driven app.
-- Protocol: generated ACP client types for standard session flow plus a small `_pibarm/*` extension module. WebSocket is a custom transport adapter until ACP standardizes remote transport.
-- State: ACP `session/load` for initial conversation, then `_pibarm/session/entries` after the last Pi entry id plus `_pibarm/journal/read` after the last host sequence. The client keeps conversation entries and operational state separate, then joins both live tails. The bounded-payload invariant keeps operational sidecars cheap; blob expansion is fetch-on-demand.
+- Protocol: generated pibarm host-protocol types over WebSocket. Session command/event semantics stay aligned with Pi RPC where practical; ACP is a deferred edge adapter, not a web dependency.
+- State: `session.attach`/`session.entries` for the initial conversation and later Pi entries, plus `journal.read` after the last host sequence. The client keeps conversation entries and operational state separate, then joins both live tails. The bounded-payload invariant keeps operational sidecars cheap; blob expansion is fetch-on-demand.
 
 ## Information architecture
 
@@ -56,8 +56,8 @@ Recommendation: build that slice as the first M1/M2 integration, using the local
 
 - **Session view**: transcript (assistant messages rendered as markdown; tool calls as compact bounded rows, expandable), input box, plan-mode banner when active. The Terminal component renders captured shell/agent output with the `.slash/.cmd/.dim/.ok/.warn/.err` idiom.
 - **Agent grid**: the [[sessions and multiplexing]] renderer — visible agents as panes in a responsive grid (3-up desktop, stacked on narrow), overflow group as tabs; per-pane capture scrollback, join/kill controls; background agents live only in the pills.
-- **Plan view**: ACP plan updates render as a checklist; `_meta.pibarm` adds validation, worktree recommendation, approval state, and refinement history. Approve/refine/execute buttons call `_pibarm/plan/*`.
-- **Elicitation**: `_pibarm/question/create` requests render as real forms — every type from the [[parity matrix]] planning rows (free text, select one/many with option previews, confirm with action preview, boolean, number with min/max, per-question notes). Tool permissions use ACP `session/request_permission`. The namespaced form maps to standard ACP elicitation when its RFD lands.
+- **Plan view**: `plan.*` updates render as a checklist with validation, worktree recommendation, approval state, and refinement history. Approve/refine/execute buttons call the matching host methods.
+- **Elicitation**: `question.*` requests render as real forms — every type from the [[parity matrix]] planning rows (free text, select one/many with option previews, confirm with action preview, boolean, number with min/max, per-question notes). Tool permissions use `permission.*`; both preserve client identity and one host-side resolution path.
 - **Review workspace**: the [[forge integration]] surface — unified diff viewer (virtualised, word-diff), thread rail with version anchoring, agent findings as draft threads, submit control per forge capability.
 - **Worktrees**: list with diff stat; full diff view reuses the review diff component minus threads.
 - **Command palette**: every slash command and protocol verb, keyboard-first (`mod+k`), because the TUI sets the bar (PRD principle 2).
@@ -82,7 +82,7 @@ Recommendation: build that slice as the first M1/M2 integration, using the local
 - elicitation form renderer for all question types
 - plan view with refinement diffs
 - agent grid renderer + pane policy UX
-- task pills + StatusLine wiring from `_pibarm/task/*` and status events
+- task pills + StatusLine wiring from `task.*` and status events
 - worktree list + diff viewer
 - review inbox + review workspace (M4 dependency on forge service)
 - command palette

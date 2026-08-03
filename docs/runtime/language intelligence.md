@@ -80,7 +80,7 @@ The current extension uses mcporter's stdio lifecycle for each request while Ser
 
 ## Runtime and client boundary
 
-Code intelligence is an agent/runtime capability, not a new client protocol. The future host advertises it under ACP `_meta.pibarm.languageIntelligence`; first-party clients may later receive passive diagnostics through `_pibarm/language/diagnostics`. Agent requests continue through the same journaled `code_intel` tool.
+Code intelligence is an agent/runtime capability, not a new client protocol. The future host advertises it under ACP `_meta.pibarm.languageIntelligence`; first-party clients may later receive passive diagnostics through `_pibarm/language/diagnostics`. Agent requests and results remain ordinary `code_intel` tool entries in the Pi session.
 
 ## Validation
 

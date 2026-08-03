@@ -40,7 +40,7 @@ Recommendation: build that slice as the first M1/M2 integration, using the local
 - React + **pibarm-ds** (`packages/pibarm-ds`) — the design system already ships the exact vocabulary this app needs: `StatusLine`, `TaskPill`, `Terminal`, `Badge` (including terminal-native variants), `Callout`, `CommandRow`, tokens, fonts, dark/light. Per `.design-sync/conventions.md`: tokens for layout glue, `pib-*` classes belong to components, no utility framework.
 - Vite build, output embedded into the host package. No SSR — it is a socket-driven app.
 - Protocol: generated ACP client types for standard session flow plus a small `_pibarm/*` extension module. WebSocket is a custom transport adapter until ACP standardizes remote transport.
-- State: ACP `session/load` plus journal replay/live tail per attached session, kept in a normalized store (session → agents → events); `_pibarm/journal/read` resumes from the last `seq` cursor. The bounded-payload invariant keeps this cheap; blob expansion is fetch-on-demand.
+- State: ACP `session/load` for initial conversation, then `_pibarm/session/entries` after the last Pi entry id plus `_pibarm/journal/read` after the last host sequence. The client keeps conversation entries and operational state separate, then joins both live tails. The bounded-payload invariant keeps operational sidecars cheap; blob expansion is fetch-on-demand.
 
 ## Information architecture
 
@@ -71,13 +71,13 @@ Recommendation: build that slice as the first M1/M2 integration, using the local
 ## Responsiveness and offline
 
 - Usable at tablet width (PRD platform table): sidebar collapses, agent grid stacks, review workspace goes single-column with a thread drawer.
-- Disconnect: banner + automatic reconnect with cursor resume; input disabled while detached. No offline queueing in v0 — honesty over cleverness.
+- Disconnect: banner + automatic reconnect with Pi-entry and host-sequence resume; input disabled while detached. No offline queueing in v0 — honesty over cleverness.
 
 ## Issue seeds (M2)
 
 - #44 thin slice: trusted repo picker, start run, stream/reconnect, worktree diff, approve + merge/PR handoff
 - host static-serving + bearer-to-session-cookie auth handshake in the browser
-- journal store: replay/tail/reconnect cursors, blob expansion
+- replay store: Pi entries + host operational events, two cursors, live tails, blob expansion
 - session view: transcript renderer, bounded tool rows, input, mode banner
 - elicitation form renderer for all question types
 - plan view with refinement diffs

@@ -20,8 +20,8 @@ Design for `pibarmd`, the host process from [[pibarm runtime design]] D1–D4. S
 
 ```text
 pibarmd
-├── session manager        one pi session per entry; owns lifecycle + journal
-│   └── pi driver          pinned AgentSessionRuntime adapter (D4)
+├── session manager        one pi session per entry; owns lifecycle + operational journal
+│   └── pi driver          pinned AgentSessionRuntime adapter + conversation JSONL (D4)
 ├── multiplexer            agent children of sessions ([[sessions and multiplexing]])
 ├── worktree service       create/diff/remove, path policy (.pi/wt/<name>)
 ├── watcher service        host-side watchers, durable event queue
@@ -36,13 +36,13 @@ Existing extensions are the behavioural spec: `plan-worktree.ts`, `watch-agent.t
 
 ## Session lifecycle
 
-- **Create**: client asks for a session in a repo (or repo-less). Host spawns a pi driver, opens a journal, registers with the session manager.
+- **Create**: client asks for a session in a repo (or repo-less). Host spawns a pi driver, opens its operational journal, and registers both with the session manager.
 - **Attach**: any number of clients; each replays Pi entries and host events from its two cursors, then joins the live tail. Presence (who's attached, who has input focus) is a broadcast event.
 - **Input**: serialized through the host; last-writer-wins with a visible focus indicator, per PRD F1.
 - **Detach/crash**: session unaffected. Client reattach resumes from its cursors.
 - **End**: explicit close or idle policy; Pi session and host operational journal retained.
 
-## Event journal (D3)
+## Conversation and operational journals (D3)
 
 Pi's session JSONL remains the durable conversation tree; pibarmd does not copy user, assistant, and tool messages into a second transcript. A small append-only operational journal per session under `~/.pi/pibarm/sessions/<id>/journal.jsonl` stores only host-owned state needed for remote adoption, replay, and audit.
 
@@ -54,7 +54,7 @@ Event envelope:
   "ts": "2026-07-19T17:03:11Z",
   "kind": "destructive_action",
   "agent": "root",
-  "data": { "client": "macbook", "verb": "plan.approve", "target": "plan-17" }
+  "data": { "client": "client-7", "verb": "plan.approve", "target": "plan-17" }
 }
 ```
 
@@ -73,7 +73,8 @@ ACP v1 is the canonical client model. The host implements standard ACP methods w
 | prompt, stream, cancel           | `session/prompt`, `session/update`, `session/cancel`                                    |
 | tool progress and permission     | ACP tool-call updates and `session/request_permission`                                  |
 | plan projection                  | ACP `plan` session updates; validation, revisions, and approval state in `_meta.pibarm` |
-| precise replay after a cursor    | `_pibarm/journal/read`                                                                  |
+| precise conversation replay      | `_pibarm/session/entries` after a stable Pi entry id                                    |
+| precise operational replay       | `_pibarm/journal/read` after a host sequence                                            |
 | approve/refine/execute a plan    | `_pibarm/plan/approve`, `_pibarm/plan/refine`, `_pibarm/plan/execute`                   |
 | rich planning questions          | `_pibarm/question/create`; map to standard elicitation when that RFD is ratified        |
 | child agents and worktrees       | `_pibarm/agent/*`, `_pibarm/worktree/*`                                                 |
@@ -89,7 +90,7 @@ ACP's structured elicitation and remote Streamable HTTP/WebSocket work are still
 - **Local first-party clients:** unix socket with the same JSON-RPC messages and lifecycle.
 - **Browser/native remote clients:** one same-origin WebSocket carrying ACP JSON-RPC messages. Revisit only the transport adapter when ACP's remote transport is ratified.
 
-ACP v1 transport does not provide missed-event replay. `session/load` supplies the standard conversation replay; `_pibarm/journal/read` adds exact sequence cursors for first-party operational events. Pi entries and the host journal remain durable rather than relying on connection affinity or in-flight delivery.
+ACP v1 transport does not provide missed-event replay. `session/load` supplies the standard conversation replay. First-party reconnect uses `_pibarm/session/entries` for Pi entries after a stable entry id and `_pibarm/journal/read` for host events after a sequence. Both stores remain durable rather than relying on connection affinity or in-flight delivery.
 
 Auth is outside ACP message semantics: a host bearer credential is minted on first run and stored `0600`; unix-socket clients rely on filesystem permissions. Browser and remote handling is defined in [[security, permissions and notifications]].
 
@@ -99,14 +100,14 @@ The [completed spike](pi%20driver%20spike.md) selects one directly embedded `Age
 
 The adapter maps Pi lifecycle and message/tool events to live ACP updates while Pi's own session entries remain the conversation record. Host policy intercepts tool calls before execution. Pi's runtime owns model/provider setup, resource loading, context compaction, cancellation, and session replacement rather than pibarm reproducing them.
 
-The spike validates the documented SDK path, not a choice between SDK and terminal scraping. Exit criteria:
+The completed #56 spike validates the documented SDK path, not a choice between SDK and terminal scraping. Its driver-selection criteria are:
 
 - stream assistant, thinking, tool-call, tool-result, usage, and lifecycle events without parsing terminal text
-- intercept and reject a tool call before execution for plan/permission policy
-- switch mode/model/preset and cancel a turn cleanly
-- complete plan → rich elicit → approve → worktree execute with no TUI attached
-- expose the same session through the stdio ACP adapter and the first-party WebSocket adapter
-- restart/reload without losing the journal cursor or pending question state
+- intercept and reject a tool call before execution for plan/permission policy, then permit it after a host-owned mode transition
+- apply a real model/thinking/tool preset and cancel a turn cleanly
+- bind extension UI without a TUI, reload resources, replace a session, and rebind the host event sink
+
+The M1 host—not the driver spike—must then complete plan → rich elicit → approve → worktree execute with no TUI, expose the session through ACP transports, and restart without losing either replay cursor or pending-question state. Those acceptance paths belong to #57–#62 and #65, and close the #51 epic only when integrated.
 
 A missing SDK hook is recorded as a pinned compatibility gap and upstreamed or handled in the thin adapter. Pty parsing is not a fallback: it would create a second lossy state model and fail the safety/replay requirements.
 
@@ -124,7 +125,7 @@ Shared behaviour lives in `lib/` so the two paths cannot drift; the standalone p
 - Pi `AgentSessionRuntime` adapter spike against the exit criteria
 - ACP stdio adapter and conformance fixtures for the standard session subset
 - `pibarmd` skeleton: gateway, auth token, ACP initialization/capability handshake
-- operational journal writer/reader + bounded-payload sidecars (no duplicate transcript)
+- operational journal writer/reader + bounded-payload sidecars (no duplicate transcript) and Pi-entry replay by stable id
 - session manager: create/attach/input/detach/close
 - extract plan/elicitation logic from `plan-worktree.ts` into host service + extension binding
 - worktree service extraction

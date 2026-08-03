@@ -89,12 +89,12 @@ AGit is publish-side: `git push origin HEAD:refs/for/<target> -o topic=<name> -o
 
 ## Auth (D6, G5)
 
-Priority order per adapter: existing CLI auth (`gh`, `hut`) when the binary is present and authenticated → per-forge token from the OS keychain (macOS Keychain; libsecret on Linux) entered once through a client → unauthenticated read-only where the forge allows. Tokens never touch repo config or the journal; the journal records _that_ a forge call happened, not its credentials. Details in [[security, permissions and notifications]].
+Priority order per adapter: existing CLI auth (`gh`, `hut`) when the binary is present and authenticated → per-forge token from the OS keychain (macOS Keychain; libsecret on Linux) entered once through a client → unauthenticated read-only where the forge allows. Tokens never touch repo config or the operational journal; that journal records _that_ a forge call happened, not its credentials. Details in [[security, permissions and notifications]].
 
 ## Issue seeds (M4–M5)
 
 - extract `forge.ts` into host forge service; adapter registry + detection confidence
-- changes/threads/versions model + journal event kinds (`forge_event`)
+- changes/threads/versions model + operational journal event kind (`forge_event`)
 - GitHub adapter: threads mapping, review submit, checks + log bounding
 - SourceHut adapter: patchset threading, quoted-email review rendering, builds.sr.ht, todo.sr.ht
 - review inbox service + notification wiring

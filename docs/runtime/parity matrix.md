@@ -42,7 +42,7 @@ Legend: **native** = purpose-built UI on that surface; **form** = rendered as st
 | `run_subagent(s)`                    | runtime children with role toolsets | agent grid view                     | native pane grid                | P0       |
 | `run_worktree_agent`                 | isolated runtime child              | spawn dialog                        | spawn sheet + palette           | P0       |
 | `/agents-attach` focus               | client-side focus                   | click/keys                          | keys, window per agent optional | P0       |
-| `/agents [name]` recent output       | journal read                        | scrollback per pane                 | same                            | P0       |
+| `/agents [name]` recent output       | bounded Pi-entry read               | scrollback per pane                 | same                            | P0       |
 | standard tool wait + captured result | host verb                           | results fold into parent transcript | same                            | P0       |
 | `/agents`, `/agents-kill`            | host registry (no pane scraping)    | list + kill controls                | same                            | P0       |
 | four-agent limit + tiled layout      | policy in host config               | enforced via same policy            | enforced via same policy        | P0       |
@@ -85,14 +85,14 @@ Legend: **native** = purpose-built UI on that surface; **form** = rendered as st
 | Capability                                       | Runtime host                                                | Web                                    | macOS                                | Priority |
 | ------------------------------------------------ | ----------------------------------------------------------- | -------------------------------------- | ------------------------------------ | -------- |
 | `code_intel` definition/references/hover/symbols | shared lazy server pool, bounded tool results               | agent tool rows; optional jump-to-file | same, open file in configured editor | P1       |
-| post-edit diagnostics                            | versioned, bounded, journaled summaries                     | inline diagnostic panel                | native issue list                    | P1       |
+| post-edit diagnostics                            | bounded live update + Pi tool result                        | inline diagnostic panel                | native issue list                    | P1       |
 | no installed/trusted server                      | explicit unavailable result; grep/read fallback, no install | passive unavailable state              | same                                 | P1       |
 
 ## Record and misc
 
 | Capability (today)                           | Runtime host                              | Web                                                    | macOS                                 | Priority      |
 | -------------------------------------------- | ----------------------------------------- | ------------------------------------------------------ | ------------------------------------- | ------------- |
-| Obsidian export + autosync, note-path scheme | exporter runs host-side, identical output | note preview, open-in-Obsidian link                    | same via `obsidian://`                | P1            |
+| Obsidian export + autosync, note-path scheme | optional Pi extension, daemon-independent | note preview, open-in-Obsidian link                    | same via `obsidian://`                | P1            |
 | `.pibarm-sessions.json` index                | unchanged                                 | auto                                                   | auto                                  | P1            |
 | inline shell `!cmd`                          | host executes, output captured            | inline result block; embedded term only if interactive | same                                  | P1            |
 | themes (`pibarm-dark`/`-light`)              | n/a                                       | ds tokens, light/dark auto                             | native appearance-aware, same palette | P0            |

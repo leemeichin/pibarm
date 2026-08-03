@@ -28,7 +28,7 @@ New exposure relative to the TUI: (1) a network listener where there was none, (
 - Direct non-loopback binding is an explicit escape hatch, never the documented default. Doctor warns on any such bind, including a raw tailnet address, because browser notifications and credentials need a secure origin.
 - Token rotation via `pibarm host rotate-token` invalidates attached native clients and browser sessions.
 
-The host-served web app exchanges the bearer once for a short-lived, same-origin `HttpOnly`, `SameSite=Strict` session cookie. The bearer never appears in a URL, WebSocket subprotocol, `localStorage`, logs, or the journal. WebSocket upgrades require that cookie plus an allowed `Origin`; state-changing HTTP endpoints require the same origin. Native clients store host credentials in the platform keychain.
+The host-served web app exchanges the bearer once for a short-lived, same-origin `HttpOnly`, `SameSite=Strict` session cookie. The bearer never appears in a URL, WebSocket subprotocol, `localStorage`, logs, Pi entries, or the operational journal. WebSocket upgrades require that cookie plus an allowed `Origin`; state-changing HTTP endpoints require the same origin. Native clients store host credentials in the platform keychain.
 
 ## Sessions execute code; gates are host policy
 
@@ -38,13 +38,13 @@ The safety invariant from the hub note, concretely:
 - **Permission gate**: `permission-gate.ts`'s intent (confirm risky/out-of-project actions) is redesigned as a host policy hook on `tool_call` events — the gate can raise a `question_open` that any attached client (or an actionable notification) answers. Its current off-by-default status carries over until the heuristic is better; the plumbing ships anyway because watchers and multi-client answering need it.
 - **Worktree isolation** paths (`.pi/wt/`) are validated host-side; `_pibarm/worktree/remove` outside that root is refused regardless of client.
 - **Agent toolsets by role** (scout/planner read-focused) are applied at spawn by the host ([[sessions and multiplexing]]).
-- **Multi-client writes**: input focus is advisory, but _destructive verbs_ (plan approve, worktree remove, agent kill, review submit) are logged to the journal with the client identity that issued them, so "who approved this" always has an answer.
+- **Multi-client writes**: input focus is advisory, but _destructive verbs_ (plan approve, worktree remove, agent kill, review submit) are logged to the operational journal with the client identity that issued them, so "who approved this" always has an answer.
 
 ## Credentials
 
 - Order per [[forge integration]]: CLI auth (`gh`/`hut`) → OS keychain token (Keychain / libsecret / Credential Manager behind one interface, per [[windows and linux]] guardrail 3) → none.
-- The journal and wire events never contain credentials; forge calls are logged as metadata (adapter, verb, target). Bounded-payload sidecars are covered by the same rule.
-- mcporter caution from `SECURITY.md` stands: MCP transport configs may embed secrets; the host redacts known-shape env/args when journaling `mcporter_*` calls.
+- The operational journal and its sidecars never contain credentials; allowlisted forge/audit metadata records only adapter, verb, target, and client identity. Authenticated transcript replay necessarily carries the Pi conversation, which may contain secrets supplied by the user or tools and therefore inherits Pi session-file permissions.
+- mcporter caution from `SECURITY.md` stands: MCP transport configs may embed secrets. Pibarmd never copies `mcporter_*` arguments or results into the operational journal.
 - The host token grants everything; scoping (read-only clients) is deliberately deferred — recorded as a non-goal for v0 to avoid inventing an authz system for a single-user tool.
 
 ## Notifications
@@ -69,7 +69,7 @@ Actionable answers resolve the same ACP permission request or `_pibarm/question/
 - tool-interception gate layer in the pi driver (plan mode + permission-gate hook)
 - destructive-verb audit events with client identity
 - keychain interface + three backends
-- journal redaction for mcporter/env-shaped payloads
+- allowlisted operational-event schemas that reject unexpected credential-bearing fields
 - notify service: event classes, cooldowns, quiet hours, generic mode
 - security section for README/SECURITY.md covering the host
 

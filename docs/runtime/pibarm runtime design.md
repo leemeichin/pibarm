@@ -58,7 +58,7 @@ Guiding constraints, inherited from the PRD:
 
 | Note                                        | Covers                                                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [[runtime core and protocol]]               | `pibarmd`, Pi SDK lifecycle, event journal, ACP boundary and transports, CLI dual-mode                       |
+| [[runtime core and protocol]]               | `pibarmd`, Pi SDK lifecycle, Pi entries + operational journal, ACP boundary and transports, CLI dual-mode    |
 | [[sessions and multiplexing]]               | agent tree, roles/toolsets, pane policy, capture/wait semantics                                              |
 | [[forge integration]]                       | `ForgeAdapter` contract, capability flags, GitHub/SourceHut depth, AGit protocol, review threads model, auth |
 | [[web client]]                              | Architecture, pibarm-ds reuse, serving model, offline/reconnect, notifications                               |
@@ -91,7 +91,7 @@ Numbered so the PRD, sub-notes, and eventual issues can cite them.
 - **Safety gates are host policy.** Plan-mode tool restrictions, worktree-only execution, the fourth-agent confirmation, permission gates: all enforced in `pibarmd` so a buggy or malicious client cannot widen them. Clients only ever _render_ a gate, never implement one. ([[security, permissions and notifications]])
 - **Bounded payloads everywhere.** Tool results over the wire and host sidecars follow the existing exporter discipline: compact, bounded rows with on-demand expansion, so transcripts stay attachable on slow links.
 - **Capability negotiation.** ACP initialization advertises standard capabilities plus `_meta.pibarm` feature/forge versions; clients hide what the host cannot do. This is how generic ACP clients, older CLIs, partial forge adapters, and future surfaces coexist.
-- **Standard core, namespaced edges.** Session creation/loading, prompts, cancellation, streamed messages, plans, tool updates, and permission requests use ACP. Worktrees, child agents, watchers, forge workflows, journal cursors, and rich elicitation use `_pibarm/*` until a standard capability covers them.
+- **Standard core, namespaced edges.** Session creation/loading, prompts, cancellation, streamed messages, plans, tool updates, and permission requests use ACP. Stable-entry/operational replay cursors, worktrees, child agents, watchers, forge workflows, and rich elicitation use `_pibarm/*` until a standard capability covers them.
 - **Voice and look.** All surfaces use the pibarm design system (tokens, StatusLine, TaskPill, Terminal, the status glyph set `○ ● ✓ ! ±`). The web ships pibarm-ds directly; macOS maps the token palette into native controls. Sentence case, lowercase pibarm, no emoji.
 
 ## What stage 3 needs from this doc

@@ -24,22 +24,32 @@ PTY parsing is not a fallback. The issue's older Plan B conflicts with the later
 
 ## Fidelity matrix
 
-| Requirement                                            | Evidence                                                              | Result |
-| ------------------------------------------------------ | --------------------------------------------------------------------- | ------ |
-| assistant, thinking, tool, usage, and lifecycle events | deterministic faux provider + `AgentSession.subscribe()` assertions   | pass   |
-| reject a tool before execution                         | inline extension `tool_call` hook; execution counter remains zero     | pass   |
-| model, thinking, and active-tool preset control        | `setModel`, `setThinkingLevel`, `setActiveToolsByName`                | pass   |
-| cancellation                                           | slow faux stream aborted through `AgentSession.abort()`               | pass   |
-| rich interaction without a TUI                         | host-provided `ExtensionUIContext` bound in `rpc` mode                | pass   |
-| actual RPC UI request/response framing                 | exact pinned Pi CLI subprocess and `extension_ui_request` round-trip  | pass   |
-| reload and session replacement                         | `reload()`, `AgentSessionRuntime.newSession()`, and `switchSession()` | pass   |
-| durable replay cursor                                  | Pi entry IDs remain stable across reload and reopen                   | pass   |
+| Requirement                                            | Evidence                                                                                  | Result |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------- | ------ |
+| assistant, thinking, tool, usage, and lifecycle events | asserts tool-call deltas, execution events, durable tool result, text/thinking, and usage | pass   |
+| reject a tool before execution                         | policy mode blocks in plan and permits the same tool in execute                           | pass   |
+| mode and real preset control                           | host policy transition plus `/preset driver` applying model, thinking, and tools          | pass   |
+| cancellation                                           | slow faux stream aborted through `AgentSession.abort()`                                   | pass   |
+| extension UI without a TUI                             | host-provided `ExtensionUIContext` bound in `rpc` mode                                    | pass   |
+| actual RPC UI request/response framing                 | exact pinned Pi CLI subprocess and `extension_ui_request` round-trip                      | pass   |
+| reload and session replacement                         | reload, reopen, extension rebind, and a post-replacement event reach the host sink        | pass   |
+| durable replay cursor                                  | Pi entry IDs remain stable across reload and reopen                                       | pass   |
 
 Run only the spike:
 
 ```bash
 bun test tests/pi-driver-spike.test.ts
 ```
+
+## Scope boundary
+
+This completes #56's driver-selection gate, not the M1 host acceptance test. The host work deliberately remains in the issues that can implement it:
+
+- #57 and #62 own ACP transports and attached clients;
+- #58 and #59 own daemon restart, two-cursor replay, and pending-question restoration;
+- #60, #61, and #65 own the complete headless plan → elicit → approve → worktree flow required by #51.
+
+No Pi compatibility gap was found for those slices; they were not exercised here because the host services do not exist yet.
 
 ## Journal boundary
 

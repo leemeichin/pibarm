@@ -39,7 +39,7 @@ The WSL2 caveat is the honest one: the runtime host shells out to git, pi, `gh`/
 1. **Nothing platform-specific in the protocol.** Notifications, keychains, URI schemes are client concerns; the host emits abstract events ([[runtime core and protocol]]).
 2. **Web client stays shell-agnostic**: no assumption that it runs in a browser tab — feature-detect Notifications API vs a `window.__pibarmShell` bridge (the Tauri shim slot), keyboard handling that tolerates native menus taking shortcuts.
 3. **Keychain access behind one host-side interface** with macOS Keychain, libsecret, and Credential Manager backends ([[forge integration]] auth; [[security, permissions and notifications]]).
-4. **Path discipline**: host code treats worktree/journal paths as opaque and slash-normalised; no `~` expansion in clients.
+4. **Path discipline**: host code treats worktree, Pi-session, and operational-journal paths as opaque and slash-normalised; no `~` expansion in clients.
 5. **CI keeps a Linux host job green from M1** — the host must never become macOS-only by accident, which also keeps the tailnet/headless-server host story alive.
 
 ## Issue seeds (M5, groundwork earlier)

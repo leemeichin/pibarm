@@ -22,15 +22,17 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { Type } from "typebox";
+import agentPresets from "../extensions/agent-presets.js";
 
 interface ProbeState {
   blocked: number;
   executed: number;
+  mode: "plan" | "execute";
   questions: Array<{ answer: string | undefined; mode: string }>;
 }
 
@@ -48,7 +50,7 @@ function probeExtension(state: ProbeState): ExtensionFactory {
     });
 
     pi.on("tool_call", (event) => {
-      if (event.toolName !== "probe_mutation") return;
+      if (event.toolName !== "probe_mutation" || state.mode === "execute") return;
       state.blocked++;
       return { block: true, reason: "blocked by host policy" };
     });
@@ -184,7 +186,20 @@ class RpcProcess {
 describe("Pi driver fidelity", () => {
   test("AgentSessionRuntime exposes structured events, policy hooks, controls, cancellation, UI, and durable entries", async () => {
     const root = await mkdtemp(join(tmpdir(), "pibarm-driver-"));
-    const state: ProbeState = { blocked: 0, executed: 0, questions: [] };
+    const state: ProbeState = { blocked: 0, executed: 0, mode: "plan", questions: [] };
+    await mkdir(join(root, ".pi"));
+    await writeFile(
+      join(root, ".pi", "agent-presets.json"),
+      JSON.stringify({
+        presets: {
+          driver: {
+            model: "pibarm-faux/probe-b",
+            thinkingLevel: "high",
+            tools: ["probe_mutation"],
+          },
+        },
+      }),
+    );
     const faux = fauxProvider({
       provider: "pibarm-faux",
       models: [
@@ -198,7 +213,10 @@ describe("Pi driver fidelity", () => {
       fauxAssistantMessage([fauxThinking("inspect"), fauxText("ready")]),
       fauxAssistantMessage(fauxToolCall("probe_mutation", {}), { stopReason: "toolUse" }),
       fauxAssistantMessage("blocked safely"),
+      fauxAssistantMessage(fauxToolCall("probe_mutation", {}), { stopReason: "toolUse" }),
+      fauxAssistantMessage("executed safely"),
       fauxAssistantMessage("cancel me ".repeat(2_000)),
+      fauxAssistantMessage("rebound"),
     ]);
 
     const agentDir = join(root, "agent");
@@ -213,7 +231,13 @@ describe("Pi driver fidelity", () => {
       retry: { enabled: false },
     });
     const ui = rpcUi();
-    const bind = (session: AgentSession) => session.bindExtensions({ mode: "rpc", uiContext: ui });
+    const events: AgentSessionEvent[] = [];
+    let unsubscribeEvents: (() => void) | undefined;
+    const bind = async (session: AgentSession) => {
+      unsubscribeEvents?.();
+      await session.bindExtensions({ mode: "rpc", uiContext: ui });
+      unsubscribeEvents = session.subscribe((event) => events.push(event));
+    };
     const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionManager, sessionStartEvent }) => {
       const services = await createAgentSessionServices({
         cwd,
@@ -221,7 +245,10 @@ describe("Pi driver fidelity", () => {
         modelRuntime,
         settingsManager,
         resourceLoaderOptions: {
-          extensionFactories: [{ name: "pibarm-driver-probe", factory: probeExtension(state) }],
+          extensionFactories: [
+            { name: "pibarm-driver-probe", factory: probeExtension(state) },
+            { name: "pibarm-agent-presets", factory: agentPresets },
+          ],
           noExtensions: true,
           noSkills: true,
           noPromptTemplates: true,
@@ -255,8 +282,6 @@ describe("Pi driver fidelity", () => {
     try {
       let session = runtime.session;
       await bind(session);
-      const events: AgentSessionEvent[] = [];
-      session.subscribe((event) => events.push(event));
 
       await session.prompt("stream structured output");
       const deltas = events.flatMap((event) =>
@@ -270,9 +295,7 @@ describe("Pi driver fidelity", () => {
       const streamed = session.messages.findLast((message) => message.role === "assistant");
       expect(streamed?.usage.totalTokens).toBeGreaterThan(0);
 
-      await session.setModel(faux.getModel("probe-b")!);
-      session.setThinkingLevel("high");
-      session.setActiveToolsByName(["probe_mutation"]);
+      await session.prompt("/preset driver");
       expect(session.model?.id).toBe("probe-b");
       expect(session.thinkingLevel).toBe("high");
       expect(session.getActiveToolNames()).toEqual(["probe_mutation"]);
@@ -285,13 +308,31 @@ describe("Pi driver fidelity", () => {
       expect(state.questions).toHaveLength(2);
       expect(session.sessionManager.getEntries().map((entry) => entry.id)).toEqual(entriesBeforeReload);
 
+      const toolEventStart = events.length;
       await session.prompt("attempt blocked mutation");
-      expect(state).toMatchObject({ blocked: 1, executed: 0 });
+      const toolEvents = events.slice(toolEventStart);
+      expect(state).toMatchObject({ blocked: 1, executed: 0, mode: "plan" });
       expect(
-        events.some(
-          (event) => event.type === "tool_execution_end" && event.toolName === "probe_mutation" && event.isError,
-        ),
+        toolEvents.flatMap((event) => (event.type === "message_update" ? [event.assistantMessageEvent.type] : [])),
+      ).toEqual(expect.arrayContaining(["toolcall_start", "toolcall_delta", "toolcall_end"]));
+      expect(toolEvents.map((event) => event.type)).toEqual(
+        expect.arrayContaining(["tool_execution_start", "tool_execution_end"]),
+      );
+      expect(
+        session.sessionManager
+          .getEntries()
+          .some(
+            (entry) =>
+              entry.type === "message" &&
+              entry.message.role === "toolResult" &&
+              entry.message.toolName === "probe_mutation" &&
+              entry.message.isError,
+          ),
       ).toBe(true);
+
+      state.mode = "execute";
+      await session.prompt("attempt allowed mutation");
+      expect(state).toMatchObject({ blocked: 1, executed: 1, mode: "execute" });
 
       const cancelling = session.prompt("start cancellable output");
       await waitForTextDelta(session);
@@ -307,6 +348,9 @@ describe("Pi driver fidelity", () => {
       await runtime.switchSession(originalFile);
       session = runtime.session;
       expect(session.sessionManager.getEntries().map((entry) => entry.id)).toEqual(originalIds);
+      const reboundEventStart = events.length;
+      await session.prompt("prove replacement event rebinding");
+      expect(events.slice(reboundEventStart).some((event) => event.type === "agent_start")).toBe(true);
     } finally {
       await runtime.dispose();
       await rm(root, { recursive: true, force: true });

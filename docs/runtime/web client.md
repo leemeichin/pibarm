@@ -21,7 +21,7 @@ The host serves the web client itself: `pibarmd` bundles a static build and expo
 
 - No version skew — the client is built from the same commit as the host that serves it.
 - No hosting, CORS, or version negotiation. The bearer credential is entered once and exchanged for a same-origin `HttpOnly`, `SameSite=Strict` browser session cookie; it is never placed in a URL or browser-readable storage.
-- Remote use inherits the transport stance in [[security, permissions and notifications]]: SSH forwards preserve a localhost origin; Tailscale Serve provides HTTPS/WSS and proxies to the loopback host. The app needs no tunnel code.
+- Remote use inherits the transport stance in [[security, permissions and notifications]]: SSH forwards preserve a localhost origin; Cloudflare Tunnel or Tailscale Serve provides HTTPS/WSS and proxies to the loopback host. The app needs no tunnel code.
 - The existing Astro site at `site/` stays what it is: marketing/docs. It can link to `http://localhost:…` but the app does not live there.
 
 ## Issue #44 recommendation
@@ -33,7 +33,7 @@ GitHub issue #44 asks for a time-boxed remote-UI spike: start a run, stream outp
 3. show the resulting worktree diff
 4. approve the result and hand off merge/PR creation through the existing forge path
 
-Recommendation: build that slice as the first M1/M2 integration, using the local `pibarmd` + host-served SPA architecture. Do **not** use Cloudflare Worker/Pages as the agent host: it cannot safely own local repositories, Pi processes, worktrees, or CLI credentials. Existing site deployment work may publish docs, but remote coding reaches the user's host through SSH forwarding or Tailscale Serve. The spike is successful when the four-step flow works from a second device on the tailnet; it does not need the full dashboard, review inbox, or desktop shell.
+Recommendation: build that slice as the first M1/M2 integration, using the local `pibarmd` + host-served SPA architecture. Do **not** use Cloudflare Worker/Pages as the agent host: it cannot safely own local repositories, Pi processes, worktrees, or CLI credentials. Existing site deployment work may publish docs, but remote coding reaches the user's host through SSH forwarding, Cloudflare Tunnel, or Tailscale Serve. The spike is successful when the four-step flow works from a second authenticated device through the selected tunnel; it does not need the full dashboard, review inbox, or desktop shell.
 
 ## Stack
 

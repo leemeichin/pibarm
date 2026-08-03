@@ -27,23 +27,24 @@ pibarmd
 ├── watcher service        host-side watchers, durable event queue
 ├── forge service          adapter registry + cache ([[forge integration]])
 ├── notify service         fan-out to clients + platform notifiers
-├── obsidian exporter      unchanged lib/obsidian-export.ts, fed from journals
 └── gateway                unix socket + WS listener, auth, capability handshake
 ```
+
+Obsidian remains an optional Pi extension that projects Pi session data when installed; it is not a pibarmd service or a reason for the host journal to exist.
 
 Existing extensions are the behavioural spec: `plan-worktree.ts`, `watch-agent.ts`, `agent-runner.ts`, `forge.ts` et al are refactored so their logic lives in host services and their pi-extension form becomes a thin binding. That refactor is the riskiest part of M1 after the pi spike; the mitigation is doing it one extension at a time with the CLI as the regression harness.
 
 ## Session lifecycle
 
 - **Create**: client asks for a session in a repo (or repo-less). Host spawns a pi driver, opens a journal, registers with the session manager.
-- **Attach**: any number of clients; each gets a replay cursor (journal offset) then live tail. Presence (who's attached, who has input focus) is a broadcast event.
+- **Attach**: any number of clients; each replays Pi entries and host events from its two cursors, then joins the live tail. Presence (who's attached, who has input focus) is a broadcast event.
 - **Input**: serialized through the host; last-writer-wins with a visible focus indicator, per PRD F1.
-- **Detach/crash**: session unaffected. Client reattach resumes from its cursor.
-- **End**: explicit close or idle policy; journal retained; Obsidian export finalised.
+- **Detach/crash**: session unaffected. Client reattach resumes from its cursors.
+- **End**: explicit close or idle policy; Pi session and host operational journal retained.
 
 ## Event journal (D3)
 
-Append-only JSONL per session under `~/.pi/pibarm/sessions/<id>/journal.jsonl`, mirroring pi's own session-file habits so tooling instincts transfer.
+Pi's session JSONL remains the durable conversation tree; pibarmd does not copy user, assistant, and tool messages into a second transcript. A small append-only operational journal per session under `~/.pi/pibarm/sessions/<id>/journal.jsonl` stores only host-owned state needed for remote adoption, replay, and audit.
 
 Event envelope:
 
@@ -51,15 +52,15 @@ Event envelope:
 {
   "seq": 412,
   "ts": "2026-07-19T17:03:11Z",
-  "kind": "tool_result",
+  "kind": "destructive_action",
   "agent": "root",
-  "data": { "tool": "summarize_worktree_diff", "bounded": true, "rows": ["…"] }
+  "data": { "client": "macbook", "verb": "plan.approve", "target": "plan-17" }
 }
 ```
 
-Kinds (initial set): `session_meta`, `user_input`, `assistant_delta`, `assistant_message`, `tool_call`, `tool_result`, `question_open`, `question_answered`, `plan_captured`, `plan_state`, `mode_changed`, `agent_spawned`, `agent_state`, `watcher_event`, `forge_event`, `task_state`, `notice`. Payloads over a size threshold are stored as sidecar blobs and referenced, keeping the journal tailable (bounded-payload invariant).
+Initial host-owned kinds are `client_attached`, `client_detached`, `input_owner_changed`, `question_open`, `question_answered`, `plan_state`, `mode_changed`, `agent_state`, `watcher_event`, `forge_event`, `task_state`, `destructive_action`, and `notice`. Payloads over a size threshold are stored as referenced sidecar blobs so the operational tail stays bounded.
 
-The journal is what capture, reattach, `/agents`, Obsidian export, and the web transcript all read. No second source of truth.
+Reattach combines Pi entries after the client's last stable entry id, host events after its last `seq`, and the live event tail. Capture and transcripts read Pi's session; host services read the operational journal. Obsidian continues to read Pi session data through its optional extension.
 
 ## ACP boundary (D2)
 
@@ -88,13 +89,15 @@ ACP's structured elicitation and remote Streamable HTTP/WebSocket work are still
 - **Local first-party clients:** unix socket with the same JSON-RPC messages and lifecycle.
 - **Browser/native remote clients:** one same-origin WebSocket carrying ACP JSON-RPC messages. Revisit only the transport adapter when ACP's remote transport is ratified.
 
-ACP v1 transport does not provide missed-event replay. `session/load` supplies the standard conversation replay; `_pibarm/journal/read` adds exact sequence cursors for first-party reconnect and operational events. The journal remains authoritative rather than relying on connection affinity or in-flight delivery.
+ACP v1 transport does not provide missed-event replay. `session/load` supplies the standard conversation replay; `_pibarm/journal/read` adds exact sequence cursors for first-party operational events. Pi entries and the host journal remain durable rather than relying on connection affinity or in-flight delivery.
 
 Auth is outside ACP message semantics: a host bearer credential is minted on first run and stored `0600`; unix-socket clients rely on filesystem permissions. Browser and remote handling is defined in [[security, permissions and notifications]].
 
 ## Pi SDK adapter (D4) — the M1 spike
 
-The host pins the Pi release used in development and creates one `AgentSessionRuntime`-backed driver per session. The adapter maps Pi lifecycle and message/tool events to journal entries and ACP updates; host policy intercepts tool calls before execution. Pi's runtime owns model/provider setup, resource loading, context compaction, cancellation, and session replacement rather than pibarm reproducing them.
+The [completed spike](pi%20driver%20spike.md) selects one directly embedded `AgentSessionRuntime` per session. A small, reusable Pi extension factory supplies host policy and elicitation hooks; pibarmd owns lifetime and authenticated client adoption. Pi RPC remains an interoperability and conformance surface, not the daemon's internal single-client transport.
+
+The adapter maps Pi lifecycle and message/tool events to live ACP updates while Pi's own session entries remain the conversation record. Host policy intercepts tool calls before execution. Pi's runtime owns model/provider setup, resource loading, context compaction, cancellation, and session replacement rather than pibarm reproducing them.
 
 The spike validates the documented SDK path, not a choice between SDK and terminal scraping. Exit criteria:
 
@@ -121,7 +124,7 @@ Shared behaviour lives in `lib/` so the two paths cannot drift; the standalone p
 - Pi `AgentSessionRuntime` adapter spike against the exit criteria
 - ACP stdio adapter and conformance fixtures for the standard session subset
 - `pibarmd` skeleton: gateway, auth token, ACP initialization/capability handshake
-- journal writer/reader + bounded-payload sidecars
+- operational journal writer/reader + bounded-payload sidecars (no duplicate transcript)
 - session manager: create/attach/input/detach/close
 - extract plan/elicitation logic from `plan-worktree.ts` into host service + extension binding
 - worktree service extraction

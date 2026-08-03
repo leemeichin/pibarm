@@ -24,6 +24,7 @@ New exposure relative to the TUI: (1) a network listener where there was none, (
 - **Default bind: loopback + unix socket only.** The unix socket relies on filesystem permissions. TCP/native clients authenticate with a bearer credential minted at first run (`~/.pi/pibarm/host-token`, `0600`) before ACP initialization.
 - **SSH recipe:** forward the loopback listener to the client machine. The browser still sees localhost; pibarm adds no public listener.
 - **Tailscale recipe (recommended for browser access):** keep `pibarmd` on loopback and use Tailscale Serve to proxy an HTTPS/WSS MagicDNS origin to it. Tailnet policy controls reachability; the host credential remains required as defense in depth. pibarm does not invoke Tailscale, provision certificates, or trust identity headers.
+- **Cloudflare recipe:** keep `pibarmd` on loopback and point a user-managed Cloudflare Tunnel at it, with Cloudflare Access when identity policy is wanted. The host credential remains required; pibarm neither runs `cloudflared` nor trusts forwarded identity headers as authorization.
 - Direct non-loopback binding is an explicit escape hatch, never the documented default. Doctor warns on any such bind, including a raw tailnet address, because browser notifications and credentials need a secure origin.
 - Token rotation via `pibarm host rotate-token` invalidates attached native clients and browser sessions.
 

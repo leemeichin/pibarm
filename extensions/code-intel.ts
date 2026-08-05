@@ -10,6 +10,7 @@ const SERENA_PACKAGE =
   "https://files.pythonhosted.org/packages/43/35/fe30599bcf4760519706c1aa635a25c4a656f26001d445e270b80bca4905/serena_agent-1.6.1-py3-none-any.whl#sha256=04ddd985bd3feb25598ab8732bf3a998f961d5b46dce271b816126c0a68a91e1";
 const UV_VERSION = "0.11.30";
 const MAX_OUTPUT = 20_000;
+const DAEMON_IDLE_TIMEOUT_MS = 5 * 60_000;
 
 const PARAMS = Type.Object({
   operation: Type.Union(
@@ -160,13 +161,15 @@ async function writeMcporterConfig(
   allowInstall: boolean,
   runtimeEnv: Record<string, string>,
 ) {
-  const path = resolve(cache, "mcporter.json");
+  const path = resolve(cache, `mcporter-${process.pid}.json`);
   const offlineArgs = allowInstall ? [] : ["--offline"];
   const config = {
+    daemonIdleTimeoutMs: DAEMON_IDLE_TIMEOUT_MS,
     mcpServers: {
       serena: {
         command: runner.command,
         cwd: root,
+        lifecycle: { mode: "keep-alive", idleTimeoutMs: DAEMON_IDLE_TIMEOUT_MS },
         args: [
           ...runner.prefix,
           ...offlineArgs,
@@ -266,6 +269,27 @@ function boundedError(text: string, root: string, cache: string) {
 }
 
 export default function codeIntel(pi: ExtensionAPI) {
+  const daemonConfigs = new Map<string, string>();
+  // ponytail: cache discovery for one session; reload after installing uv mid-session.
+  const runnerPromises = new Map<string, Promise<Runner | undefined>>();
+
+  pi.on("session_shutdown", async () => {
+    await Promise.all(
+      [...daemonConfigs].map(async ([config, root]) => {
+        try {
+          await pi.exec("mcporter", ["--config", config, "--root", root, "daemon", "stop"], {
+            cwd: root,
+            timeout: 10_000,
+          });
+        } finally {
+          await rm(config, { force: true });
+        }
+      }),
+    );
+    daemonConfigs.clear();
+    runnerPromises.clear();
+  });
+
   pi.registerTool({
     name: "code_intel",
     label: "Code Intel",
@@ -306,10 +330,17 @@ export default function codeIntel(pi: ExtensionAPI) {
           const text = "Code intelligence unavailable offline: no cached server is ready for this file type.";
           return { content: [{ type: "text" as const, text }], details: { available: false, manager: "serena" } };
         }
-        const runner = await findRunner(pi, ctx.cwd, cache, allowInstall);
+        const runnerKey = `${cache}:${allowInstall}`;
+        let runnerPromise = runnerPromises.get(runnerKey);
+        if (!runnerPromise) {
+          runnerPromise = findRunner(pi, ctx.cwd, cache, allowInstall);
+          runnerPromises.set(runnerKey, runnerPromise);
+        }
+        const runner = await runnerPromise;
         if (!runner) {
-          const text =
-            "Code intelligence unavailable: install uv, or enable automatic installation with mise available.";
+          const text = allowInstall
+            ? "Code intelligence unavailable: automatic uv acquisition through mise failed or timed out; install uv/uvx or check mise network access, then reload Pi."
+            : "Code intelligence unavailable: install uv, or enable automatic installation with mise available.";
           return { content: [{ type: "text" as const, text }], details: { available: false, manager: "serena" } };
         }
 
@@ -330,6 +361,7 @@ export default function codeIntel(pi: ExtensionAPI) {
         if (ruby.code === 0 && ruby.stdout.trim()) runtimeEnv.MISE_RUBY_VERSION = ruby.stdout.trim();
         await writeSerenaConfig(cache, root);
         const config = await writeMcporterConfig(cache, root, runner, allowInstall, runtimeEnv);
+        daemonConfigs.set(config, root);
         const result = await pi.exec(
           "mcporter",
           [

@@ -5,6 +5,7 @@ import { getObsidianSettings } from "../lib/pibarm-settings.js";
 export default function obsidianExtension(pi: ExtensionAPI) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
+  let closed = false;
   let pendingCtx: ExtensionContext | undefined;
 
   async function exportNow(ctx: ExtensionContext) {
@@ -21,10 +22,12 @@ export default function obsidianExtension(pi: ExtensionAPI) {
     }
     running = true;
     exportCurrentSessionToObsidian(ctx)
-      .catch((error) => ctx.ui.notify(`Obsidian export failed: ${(error as Error).message}`, "warning"))
+      .catch((error) => {
+        if (!closed) ctx.ui.notify(`Obsidian export failed: ${(error as Error).message}`, "warning");
+      })
       .finally(() => {
         running = false;
-        if (pendingCtx) {
+        if (!closed && pendingCtx) {
           const next = pendingCtx;
           pendingCtx = undefined;
           runAutoExport(next);
@@ -70,6 +73,9 @@ export default function obsidianExtension(pi: ExtensionAPI) {
   pi.on("turn_end", async (_event, ctx) => maybeAutoSync(ctx));
   pi.on("session_compact", async (_event, ctx) => maybeAutoSync(ctx));
   pi.on("session_shutdown", () => {
+    closed = true;
     if (timer) clearTimeout(timer);
+    timer = undefined;
+    pendingCtx = undefined;
   });
 }

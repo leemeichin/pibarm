@@ -142,6 +142,8 @@ export default function taskEvents(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", () => {
     closeSidebar?.();
+    ctx?.ui.setStatus("pibarm-tasks", undefined);
+    ctx?.ui.setWidget("pibarm-tasks", undefined);
     ctx = undefined;
     pending = [];
     resetTasks();

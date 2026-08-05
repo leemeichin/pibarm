@@ -4,7 +4,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Editor, type EditorTheme, Key, matchesKey, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { registerChildAgentRunner } from "../lib/agent-runner.js";
+import { requestChildAgentRun } from "../lib/agent-runner-contract.js";
 import { selectAgentModelRef } from "../lib/current-model.js";
 import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
 import { clipHead, clipTail } from "../lib/tool-output.js";
@@ -780,7 +780,6 @@ async function summarizeWorktree(pi: ExtensionAPI, path: string, statOnly = fals
 }
 
 export default function planWorktree(pi: ExtensionAPI) {
-  const runner = registerChildAgentRunner(pi);
   let stackedWorktrees: boolean | undefined;
 
   async function useStackedWorktrees(ctx: ExtensionContext) {
@@ -1028,7 +1027,8 @@ export default function planWorktree(pi: ExtensionAPI) {
           session: modelLabel(modelSelection.model),
         },
       });
-      const result = await runner.run(
+      const result = await requestChildAgentRun(
+        pi,
         {
           id: taskId,
           prompt: delegated.prompt,

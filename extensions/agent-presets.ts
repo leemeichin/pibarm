@@ -2,7 +2,7 @@ import { CONFIG_DIR_NAME, type ExtensionAPI } from "@earendil-works/pi-coding-ag
 import { Type } from "typebox";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { registerChildAgentRunner } from "../lib/agent-runner.js";
+import { requestChildAgentRun } from "../lib/agent-runner-contract.js";
 import { selectAgentModelRef } from "../lib/current-model.js";
 import { collectDelegationContext, emitTaskEvent, emitWatchRequest } from "../lib/pibarm-events.js";
 import { clipTail } from "../lib/tool-output.js";
@@ -122,8 +122,6 @@ async function applyPreset(pi: ExtensionAPI, ctx: any, name: string): Promise<bo
 }
 
 export default function agentPresets(pi: ExtensionAPI) {
-  const runner = registerChildAgentRunner(pi);
-
   pi.registerCommand("preset", {
     description: `Apply a named preset from ${CONFIG_DIR_NAME}/agent-presets.json, or list presets with no args`,
     handler: async (args, ctx) => {
@@ -162,7 +160,8 @@ export default function agentPresets(pi: ExtensionAPI) {
         },
       });
       const timeoutMs = params.timeoutMs ?? DEFAULT_SUBAGENT_TIMEOUT_MS;
-      const result = await runner.run(
+      const result = await requestChildAgentRun(
+        pi,
         {
           id: taskId,
           prompt: delegated.prompt,
@@ -231,7 +230,8 @@ export default function agentPresets(pi: ExtensionAPI) {
             },
           });
           const timeoutMs = job.timeoutMs ?? params.timeoutMs ?? DEFAULT_SUBAGENT_TIMEOUT_MS;
-          const result = await runner.run(
+          const result = await requestChildAgentRun(
+            pi,
             {
               id: taskId,
               prompt: delegated.prompt,

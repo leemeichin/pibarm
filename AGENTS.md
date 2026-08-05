@@ -33,6 +33,8 @@ This repo manages local pi skills, extensions, prompts, and project config. Trea
   - models/presets: pi docs `docs/models.md`
 - Keep active tools' `description`, `promptSnippet`, and `promptGuidelines` specific and operational. Deferred tools should rely on `description` and omit prompt metadata so additive loading preserves the prompt prefix.
 - Avoid long-running background resources in extension factories; start session-scoped resources from events/commands/tools and clean them up on shutdown.
+- Keep optional extensions independently loadable. Share only pure helpers and erased types by import; use namespaced, versioned `pi.events` contracts for optional runtime behavior, validate payloads in consumers, and make absent consumers harmless.
+- Document one owner for every process, timer, listener, overlay, and external client across reload/session replacement, normal completion, cancellation, and shutdown; update the extension architecture inventory whenever a runtime edge changes.
 - Keep user-facing commands concise and documented in `README.md`.
 - When adding tools or commands, update relevant skills and preset examples.
 - Prefer `gh`/`hut` wrapper extensions for forge operations; never add API tokens to repo config.

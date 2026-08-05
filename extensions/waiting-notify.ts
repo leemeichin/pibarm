@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { emitAttention, PIBARM_ATTENTION_CHANNEL, type PibarmAttentionEvent } from "../lib/pibarm-events.js";
+import { emitAttention, isPibarmAttentionEvent, PIBARM_ATTENTION_CHANNEL } from "../lib/pibarm-events.js";
 
 const QUESTION_TOOLS = new Set(["question", "elicit_plan_questions"]);
 const DEFAULT_COOLDOWN_SECONDS = 60;
@@ -43,8 +43,8 @@ export default function waitingNotify(pi: ExtensionAPI) {
   const notified = new Map<string, number>();
 
   pi.events.on(PIBARM_ATTENTION_CHANNEL, (value) => {
-    const event = value as PibarmAttentionEvent;
-    if (event?.version !== 1 || !ctx) return;
+    if (!ctx || !isPibarmAttentionEvent(value)) return;
+    const event = value;
     const canWriteEscapes = ctx.mode === "tui" && process.stdout.isTTY === true;
     if (!canWriteEscapes && !process.env.PI_NOTIFY_TERMINAL_NOTIFIER) return;
     const now = Date.now();

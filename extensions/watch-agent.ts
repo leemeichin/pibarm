@@ -5,7 +5,12 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { selectAgentModelRef } from "../lib/current-model.js";
-import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
+import {
+  collectDelegationContext,
+  emitTaskEvent,
+  isPibarmWatchRequest,
+  PIBARM_WATCH_REQUEST_CHANNEL,
+} from "../lib/pibarm-events.js";
 import { clipTail } from "../lib/tool-output.js";
 
 const WATCH_AGENT_PARAMS = Type.Object({
@@ -59,6 +64,7 @@ type WatchParams = {
 type Watcher = {
   name: string;
   key?: string;
+  pr?: string;
   pid: number;
   dir: string;
   logPath: string;
@@ -91,6 +97,21 @@ export function watcherKey(pr: string | undefined, watchCommand: string, remote:
   if (url) return `pr:${url[1]!.toLowerCase()}#${url[2]}`;
   if (/^\d+$/.test(pr.trim())) return `pr:${githubRepo(remote) ?? "local"}#${pr.trim()}`;
   return `pr:${pr.trim().toLowerCase()}`;
+}
+
+export function watcherPrNumber(target: string | undefined) {
+  if (!target) return;
+  if (/^\d+$/.test(target.trim())) return target.trim();
+  return target.match(/(?:\/pull\/|#)(\d+)(?:\/|$)/i)?.[1];
+}
+
+export function normalizeWatcherFeedback(content: string, target: string | undefined) {
+  const expected = watcherPrNumber(target);
+  if (!expected) return content;
+  const references = [...content.matchAll(/\bPR\s*#?\s*(\d+)\b/gi)];
+  return references.some((match) => match[1] !== expected)
+    ? `Watcher analysis referenced a different pull request and was discarded. This watcher targets PR #${expected}.`
+    : content;
 }
 
 function slug(value: string): string {
@@ -151,8 +172,12 @@ export function defaultWatchCommand(pr: string | undefined, forge: string) {
   return undefined;
 }
 
-function watcherPrompt(goal: string, loop: string, watchCommand: string) {
-  return `You are a watcher sibling agent. A parent Pi session is still active, but you are responsible for monitoring external state and responding only when useful.\n\nGoal:\n${goal}\n\nLoop:\n${loop}\n\nObserved state comes from this command:\n${watchCommand}\n\nWhen observed state changes, run the loop instructions against the latest state and take the smallest appropriate action toward the goal. If this is a pull request watcher, look for new review comments, failed checks, or requested changes. Respond via available tools/CLI only when the goal/loop explicitly allows it; otherwise summarize what changed in your log.`;
+export function watcherPrompt(goal: string, loop: string, watchCommand: string, pr?: string) {
+  const number = watcherPrNumber(pr);
+  const target = number
+    ? `\n\nAuthoritative target:\nThis watcher targets PR #${number}. Never mention a different PR number; use the number in the observed JSON as authoritative.`
+    : "";
+  return `You are a watcher sibling agent. A parent Pi session is still active, but you are responsible for monitoring external state and responding only when useful.\n\nGoal:\n${goal}\n\nLoop:\n${loop}\n\nObserved state comes from this command:\n${watchCommand}${target}\n\nWhen observed state changes, run the loop instructions against the latest state and take the smallest appropriate action toward the goal. If this is a pull request watcher, look for new review comments, failed checks, or requested changes. Respond via available tools/CLI only when the goal/loop explicitly allows it; otherwise summarize what changed in your log.`;
 }
 
 export function watcherPiArgs(packageRoot: string, promptPath: string, model?: string, tools?: string[]) {
@@ -356,7 +381,7 @@ async function startWatcher(pi: ExtensionAPI, ctx: ExtensionContext, params: Wat
   const promptPath = join(dir, "prompt.md");
   const delegated = collectDelegationContext(pi, {
     kind: "watcher",
-    prompt: watcherPrompt(goal, loop, watchCommand),
+    prompt: watcherPrompt(goal, loop, watchCommand, params.pr),
     cwd: ctx.cwd,
   });
   const modelSelection = selectAgentModelRef(ctx, params.model, delegated.prompt);
@@ -391,6 +416,7 @@ async function startWatcher(pi: ExtensionAPI, ctx: ExtensionContext, params: Wat
   const watcher: Watcher = {
     name,
     key,
+    pr: params.pr,
     pid,
     dir,
     logPath,
@@ -459,11 +485,13 @@ async function drainFeedback(pi: ExtensionAPI, watcher: Watcher) {
   for (const entry of await feedbackEntries(watcher)) {
     const path = join(watcher.feedbackDir, entry);
     try {
-      const content = clipTail((await readFile(path, "utf8")).trim()) || "(watcher produced no output)";
+      const raw = clipTail((await readFile(path, "utf8")).trim()) || "(watcher produced no output)";
+      const number = watcherPrNumber(watcher.pr ?? watcher.key);
+      const content = normalizeWatcherFeedback(raw, watcher.pr ?? watcher.key);
       pi.sendMessage(
         {
           customType: "watch-agent-update",
-          content: `Watcher ${watcher.name} detected a change:\n\n${content}`,
+          content: `Watcher ${watcher.name}${number ? ` for PR #${number}` : ""} detected a change:\n\n${content}`,
           display: true,
         },
         { deliverAs: "followUp", triggerTurn: true },
@@ -553,6 +581,7 @@ async function listWatchers() {
 }
 
 export default function watchAgentExtension(pi: ExtensionAPI) {
+  let ctx: ExtensionContext | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let polling = false;
 
@@ -567,6 +596,23 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
     }
   }
 
+  pi.events.on(PIBARM_WATCH_REQUEST_CHANNEL, async (value) => {
+    if (!ctx || !isPibarmWatchRequest(value)) return;
+    const current = ctx;
+    try {
+      const watcher = await startWatcher(pi, current, {
+        pr: value.pr,
+        name: value.name,
+        goal: value.goal,
+        loop: value.loop,
+      });
+      if (!watcher.reused && current.hasUI)
+        current.ui.notify(`Watcher started for ${value.pr} (${value.source}).`, "info");
+    } catch (error) {
+      current.ui.notify(`Could not watch ${value.pr}: ${(error as Error).message}`, "error");
+    }
+  });
+
   pi.registerCommand("watchers", {
     description: "List active watcher sibling agents",
     handler: async (_args, ctx) => ctx.ui.notify(await listWatchers(), "info"),
@@ -577,12 +623,17 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
     handler: async (args, ctx) => ctx.ui.notify(await stopWatcher(pi, ctx, args.trim() || undefined), "info"),
   });
 
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", async (_event, current) => {
+    ctx = current;
     if (pollTimer) clearInterval(pollTimer);
-    await adoptWatchers(pi, ctx);
+    await adoptWatchers(pi, current);
     await poll();
     pollTimer = setInterval(() => void poll().catch(() => undefined), 1000);
     pollTimer.unref();
+  });
+
+  pi.on("session_tree", (_event, current) => {
+    ctx = current;
   });
 
   pi.on("turn_end", async () => poll());
@@ -590,6 +641,7 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
   pi.on("session_shutdown", async () => {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = undefined;
+    ctx = undefined;
   });
 
   pi.registerTool({

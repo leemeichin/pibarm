@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export const PIBARM_TASK_CHANNEL = "pibarm:task:v1";
 export const PIBARM_ATTENTION_CHANNEL = "pibarm:attention:v1";
 export const PIBARM_DELEGATION_CONTEXT_CHANNEL = "pibarm:delegation-context:v1";
+export const PIBARM_WATCH_REQUEST_CHANNEL = "pibarm:watch-request:v1";
 
 export type TaskKind = "todo" | "agent" | "worktree" | "watcher" | "marionette";
 export type TaskStatus = "pending" | "running" | "waiting" | "done" | "failed";
@@ -22,8 +23,36 @@ export type PibarmTaskEvent =
   | { version: 1; at: string; operation: "remove"; id: string; persist?: boolean }
   | { version: 1; at: string; operation: "clear"; kind?: TaskKind; persist?: boolean };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const optionalString = (value: unknown) => value === undefined || typeof value === "string";
+const optionalBoolean = (value: unknown) => value === undefined || typeof value === "boolean";
+const taskKinds = new Set<TaskKind>(["todo", "agent", "worktree", "watcher", "marionette"]);
+const taskStatuses = new Set<TaskStatus>(["pending", "running", "waiting", "done", "failed"]);
+
+function isTask(value: unknown): value is PibarmTask {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.label === "string" &&
+    taskKinds.has(value.kind as TaskKind) &&
+    taskStatuses.has(value.status as TaskStatus) &&
+    optionalString(value.session) &&
+    optionalString(value.detail) &&
+    optionalString(value.evidence)
+  );
+}
+
+export function isPibarmTaskEvent(value: unknown): value is PibarmTaskEvent {
+  if (!isRecord(value) || value.version !== 1 || typeof value.at !== "string" || !optionalBoolean(value.persist))
+    return false;
+  if (value.operation === "upsert") return isTask(value.task);
+  if (value.operation === "remove") return typeof value.id === "string";
+  return value.operation === "clear" && (value.kind === undefined || taskKinds.has(value.kind as TaskKind));
+}
+
 export function emitTaskEvent(
-  pi: ExtensionAPI,
+  pi: Pick<ExtensionAPI, "events">,
   event:
     | Omit<Extract<PibarmTaskEvent, { operation: "upsert" }>, "version" | "at">
     | Omit<Extract<PibarmTaskEvent, { operation: "remove" }>, "version" | "at">
@@ -41,7 +70,28 @@ export interface PibarmAttentionEvent {
   at: string;
 }
 
-export function emitAttention(pi: ExtensionAPI, event: Omit<PibarmAttentionEvent, "version" | "at">) {
+const attentionKinds = new Set<PibarmAttentionEvent["kind"]>([
+  "question",
+  "human",
+  "observation",
+  "timeout",
+  "completed",
+  "error",
+]);
+
+export function isPibarmAttentionEvent(value: unknown): value is PibarmAttentionEvent {
+  return (
+    isRecord(value) &&
+    value.version === 1 &&
+    typeof value.id === "string" &&
+    attentionKinds.has(value.kind as PibarmAttentionEvent["kind"]) &&
+    typeof value.title === "string" &&
+    typeof value.body === "string" &&
+    typeof value.at === "string"
+  );
+}
+
+export function emitAttention(pi: Pick<ExtensionAPI, "events">, event: Omit<PibarmAttentionEvent, "version" | "at">) {
   pi.events.emit(PIBARM_ATTENTION_CHANNEL, {
     version: 1,
     at: new Date().toISOString(),
@@ -58,8 +108,19 @@ export interface DelegationContextRequest {
   respond(contribution: { prompt?: string; cwd?: string }): void;
 }
 
+export function isDelegationContextRequest(value: unknown): value is DelegationContextRequest {
+  return (
+    isRecord(value) &&
+    value.version === 1 &&
+    (value.kind === "subagent" || value.kind === "worktree" || value.kind === "watcher") &&
+    typeof value.prompt === "string" &&
+    typeof value.cwd === "string" &&
+    typeof value.respond === "function"
+  );
+}
+
 export function collectDelegationContext(
-  pi: ExtensionAPI,
+  pi: Pick<ExtensionAPI, "events">,
   request: Omit<DelegationContextRequest, "version" | "respond">,
 ) {
   const prompts: string[] = [];
@@ -76,4 +137,38 @@ export function collectDelegationContext(
     cwd,
     prompt: [request.prompt, ...prompts].filter(Boolean).join("\n\n"),
   };
+}
+
+export interface PibarmWatchRequest {
+  version: 1;
+  at: string;
+  source: string;
+  pr: string;
+  name?: string;
+  goal?: string;
+  loop?: string;
+}
+
+export function isPibarmWatchRequest(value: unknown): value is PibarmWatchRequest {
+  return (
+    isRecord(value) &&
+    value.version === 1 &&
+    typeof value.at === "string" &&
+    typeof value.source === "string" &&
+    typeof value.pr === "string" &&
+    optionalString(value.name) &&
+    optionalString(value.goal) &&
+    optionalString(value.loop)
+  );
+}
+
+export function emitWatchRequest(
+  pi: Pick<ExtensionAPI, "events">,
+  request: Omit<PibarmWatchRequest, "version" | "at">,
+) {
+  pi.events.emit(PIBARM_WATCH_REQUEST_CHANNEL, {
+    version: 1,
+    at: new Date().toISOString(),
+    ...request,
+  } satisfies PibarmWatchRequest);
 }

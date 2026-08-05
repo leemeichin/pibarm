@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { OverlayHandle, TUI } from "@earendil-works/pi-tui";
-import { PIBARM_TASK_CHANNEL, type PibarmTaskEvent } from "../lib/pibarm-events.js";
+import { isPibarmTaskEvent, PIBARM_TASK_CHANNEL, type PibarmTaskEvent } from "../lib/pibarm-events.js";
 import {
   applyTaskEvent,
   getTasks,
@@ -85,8 +85,8 @@ export default function taskEvents(pi: ExtensionAPI) {
   };
 
   pi.events.on(PIBARM_TASK_CHANNEL, (value) => {
-    const event = value as PibarmTaskEvent;
-    if (event?.version !== 1 || !event.operation) return;
+    if (!isPibarmTaskEvent(value)) return;
+    const event = value;
     if (!ctx) {
       pending.push(event);
       return;
@@ -119,8 +119,7 @@ export default function taskEvents(pi: ExtensionAPI) {
     resetTasks();
     for (const entry of current.sessionManager.getBranch()) {
       if (entry.type !== "custom" || entry.customType !== ENTRY_TYPE) continue;
-      const event = entry.data as PibarmTaskEvent;
-      if (event?.version === 1) applyTaskEvent(event);
+      if (isPibarmTaskEvent(entry.data)) applyTaskEvent(entry.data);
     }
     for (const event of pending) {
       applyTaskEvent(event);
@@ -135,7 +134,8 @@ export default function taskEvents(pi: ExtensionAPI) {
     ctx = current;
     resetTasks();
     for (const entry of current.sessionManager.getBranch()) {
-      if (entry.type === "custom" && entry.customType === ENTRY_TYPE) applyTaskEvent(entry.data as PibarmTaskEvent);
+      if (entry.type === "custom" && entry.customType === ENTRY_TYPE && isPibarmTaskEvent(entry.data))
+        applyTaskEvent(entry.data);
     }
     refresh();
   });

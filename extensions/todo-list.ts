@@ -3,7 +3,6 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { emitTaskEvent } from "../lib/pibarm-events.js";
 import { classifyRequest } from "../lib/marionette-routing.js";
-import { getTasks, type TodoItem } from "../lib/task-widget.js";
 
 const TODO_PARAMS = Type.Object({
   action: StringEnum(["set", "add", "done", "list", "clear"] as const),
@@ -11,22 +10,32 @@ const TODO_PARAMS = Type.Object({
   index: Type.Optional(Type.Number({ description: "1-based todo index for action=done" })),
 });
 
-function todos() {
-  return getTasks("todo").map((task) => ({ text: task.label, done: task.status === "done" }));
-}
-
-function setTodoItems(pi: ExtensionAPI, items: string[], persist = true) {
-  emitTaskEvent(pi, { operation: "clear", kind: "todo", persist });
-  items.forEach((label, index) =>
-    emitTaskEvent(pi, {
-      operation: "upsert",
-      task: { id: `todo:${index + 1}`, kind: "todo", label, status: "pending" },
-      persist,
-    }),
-  );
-}
+export type TodoItem = { text: string; done: boolean };
 
 export default function todoListExtension(pi: ExtensionAPI) {
+  let items: TodoItem[] = [];
+
+  const publish = (persist = true) => {
+    emitTaskEvent(pi, { operation: "clear", kind: "todo", persist });
+    items.forEach((item, index) =>
+      emitTaskEvent(pi, {
+        operation: "upsert",
+        task: {
+          id: `todo:${index + 1}`,
+          kind: "todo",
+          label: item.text,
+          status: item.done ? "done" : "pending",
+        },
+        persist,
+      }),
+    );
+  };
+
+  const restore = (ctx: ExtensionContext) => {
+    items = latestTodoSnapshot(ctx)?.map((item) => ({ ...item })) ?? [];
+    publish(false);
+  };
+
   pi.registerTool({
     name: "todo_list",
     label: "Todo List",
@@ -37,23 +46,15 @@ export default function todoListExtension(pi: ExtensionAPI) {
     ],
     parameters: TODO_PARAMS,
     async execute(_id, params) {
-      const current = getTasks("todo");
-      if (params.action === "set") setTodoItems(pi, params.items ?? []);
-      if (params.action === "add") {
-        const start = current.length;
-        (params.items ?? []).forEach((label, index) =>
-          emitTaskEvent(pi, {
-            operation: "upsert",
-            task: { id: `todo:${start + index + 1}`, kind: "todo", label, status: "pending" },
-          }),
-        );
-      }
+      if (params.action === "set") items = (params.items ?? []).map((text) => ({ text, done: false }));
+      if (params.action === "add") items.push(...(params.items ?? []).map((text) => ({ text, done: false })));
       if (params.action === "done" && params.index) {
-        const task = getTasks("todo")[params.index - 1];
-        if (task) emitTaskEvent(pi, { operation: "upsert", task: { ...task, status: "done" } });
+        const item = items[params.index - 1];
+        if (item) item.done = true;
       }
-      if (params.action === "clear") emitTaskEvent(pi, { operation: "clear", kind: "todo" });
-      const snapshot = todos();
+      if (params.action === "clear") items = [];
+      if (params.action !== "list") publish();
+      const snapshot = items.map((item) => ({ ...item }));
       const done = snapshot.filter((item) => item.done).length;
       const text =
         params.action === "list"
@@ -74,21 +75,10 @@ export default function todoListExtension(pi: ExtensionAPI) {
     };
   });
 
-  pi.on("session_start", (_event, ctx) => {
-    if (getTasks("todo").length) return;
-    const restored = latestTodoSnapshot(ctx);
-    if (restored) {
-      setTodoItems(
-        pi,
-        restored.map((item) => item.text),
-        false,
-      );
-      restored.forEach((item, index) => {
-        if (!item.done) return;
-        const task = getTasks("todo")[index];
-        if (task) emitTaskEvent(pi, { operation: "upsert", task: { ...task, status: "done" }, persist: false });
-      });
-    }
+  pi.on("session_start", (_event, ctx) => restore(ctx));
+  pi.on("session_tree", (_event, ctx) => restore(ctx));
+  pi.on("session_shutdown", () => {
+    items = [];
   });
 }
 
@@ -104,6 +94,9 @@ function latestTodoSnapshot(ctx: ExtensionContext): TodoItem[] | undefined {
     if (message?.role !== "toolResult" || message.toolName !== "todo_list") continue;
     const value = message.details?.todos;
     if (Array.isArray(value))
-      return value.filter((item): item is TodoItem => Boolean(item) && typeof (item as TodoItem).text === "string");
+      return value.filter(
+        (item): item is TodoItem =>
+          Boolean(item) && typeof (item as TodoItem).text === "string" && typeof (item as TodoItem).done === "boolean",
+      );
   }
 }

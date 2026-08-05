@@ -18,13 +18,13 @@ Legend: **native** = purpose-built UI on that surface; **form** = rendered as st
 
 ## Planning
 
-| Capability (today)                                       | Runtime host                                                      | Web                                                 | macOS                                                             | Priority |
-| -------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------- | -------- |
-| `/plan`, plan-mode toggle, read-only enforcement         | ACP mode/plan updates + host tool policy                          | mode banner + toggle; disabled inputs greyed        | same, plus menu item and shortcut                                 | P0       |
-| `elicit_plan_questions` typed TUI form                   | `_pibarm/question/create`, then ACP elicitation when standardized | full form controls per type, tabbed, notes field    | native sheets/popovers, notification quick-reply for confirm-type | P0       |
-| `question` single prompt                                 | protocol object                                                   | inline form in transcript                           | inline + notification action                                      | P0       |
-| `/plan-show`, captured plan + parsed steps               | plan is a structured artifact                                     | plan document view, step checklist, refinement diff | native document view, printable                                   | P0       |
-| `/approve-plan`, `/refine-plan`, execute active/worktree | verbs in protocol                                                 | buttons on plan view + command palette              | same + notification actions                                       | P0       |
+| Capability (today)                                       | Runtime host                        | Web                                                 | macOS                                                             | Priority |
+| -------------------------------------------------------- | ----------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------- | -------- |
+| `/plan`, plan-mode toggle, read-only enforcement         | `plan.*` updates + host tool policy | mode banner + toggle; disabled inputs greyed        | same, plus menu item and shortcut                                 | P0       |
+| `elicit_plan_questions` typed TUI form                   | typed `question.*` request          | full form controls per type, tabbed, notes field    | native sheets/popovers, notification quick-reply for confirm-type | P0       |
+| `question` single prompt                                 | protocol object                     | inline form in transcript                           | inline + notification action                                      | P0       |
+| `/plan-show`, captured plan + parsed steps               | plan is a structured artifact       | plan document view, step checklist, refinement diff | native document view, printable                                   | P0       |
+| `/approve-plan`, `/refine-plan`, execute active/worktree | verbs in protocol                   | buttons on plan view + command palette              | same + notification actions                                       | P0       |
 
 ## Isolation and worktrees
 

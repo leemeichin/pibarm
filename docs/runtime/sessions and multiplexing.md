@@ -62,13 +62,13 @@ In the runtime model, the same child primitive moves behind the host:
 
 ## Lifecycle verbs
 
-| Verb                    | Semantics                                                                               |
-| ----------------------- | --------------------------------------------------------------------------------------- |
-| `_pibarm/agent/spawn`   | create child; model/worktree/visibility; returns id immediately                         |
-| `_pibarm/agent/list`    | live registry independent of client panes                                               |
-| `_pibarm/agent/capture` | read a bounded tail of the child's Pi entries and live output                           |
-| `_pibarm/agent/join`    | await completion of one/all; standard tool calls use this before returning their result |
-| `_pibarm/agent/kill`    | terminate child; parent unaffected                                                      |
+| Verb            | Semantics                                                                               |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `agent.spawn`   | create child; model/worktree/visibility; returns id immediately                         |
+| `agent.list`    | live registry independent of client panes                                               |
+| `agent.capture` | read a bounded tail of the child's Pi entries and live output                           |
+| `agent.join`    | await completion of one/all; standard tool calls use this before returning their result |
+| `agent.kill`    | terminate child; parent unaffected                                                      |
 
 Completion writes the standard delegation tool result into the parent's Pi session; the operational journal records only the child's state transition.
 
@@ -77,11 +77,11 @@ Completion writes the standard delegation tool result into the parent's Pi sessi
 - **CLI (attached mode)**: subscribes to agent events and drives panes through the tmux control-mode or Zellij CLI adapter; native clients render them.
 - **Web** ([[web client]]): grid of agent panes built from pibarm-ds Terminal/TaskPill components; streaming transcript per pane with capture/kill controls.
 - **macOS** ([[macos app]]): native split grid and per-agent windows on demand.
-- The **task widget** is the compact projection of the same registry: `_pibarm/task/list` returns todos + agents + watchers; clients render equivalent pills.
+- The **task widget** is the compact projection of the same registry: `task.list` returns todos + agents + watchers; clients render equivalent pills.
 
 ## Issue seeds (M1–M3)
 
-- move the existing shared runner behind `_pibarm/agent/spawn`
+- move the existing shared runner behind `agent.spawn`
 - host agent registry + GC
 - child Pi-session linking + capture/join semantics
 - CLI attached-mode tmux/Zellij adapters

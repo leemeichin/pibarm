@@ -45,7 +45,7 @@ bun test tests/pi-driver-spike.test.ts
 
 This completes #56's driver-selection gate, not the M1 host acceptance test. The host work deliberately remains in the issues that can implement it:
 
-- #57 and #62 own ACP transports and attached clients;
+- #57 and #62 own the authenticated pibarm transports and attached clients;
 - #58 and #59 own daemon restart, two-cursor replay, and pending-question restoration;
 - #60, #61, and #65 own the complete headless plan → elicit → approve → worktree flow required by #51.
 

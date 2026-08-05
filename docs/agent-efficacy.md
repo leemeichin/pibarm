@@ -63,8 +63,8 @@ The Claude Code repository exposes plugins and release information, not its prop
 - Start language intelligence lazily through one deferred tool. In trusted projects it may acquire pinned Serena/runtime/server artifacts into an isolated Pi cache, never project or global package state.
 - Reuse Serena's multi-language SolidLSP manager rather than maintain another LSP client, downloader, and server registry. Keep its broader editing and memory tools outside pibarm's model surface.
 - Surface bounded semantic navigation and diagnostics through one tool rather than one tool per language or operation.
-- Embed Pi through its SDK in the future host. Treat ACP as an interoperability boundary, with namespaced pibarm extensions for worktrees, child agents, watchers, forge state, and journal replay.
-- Keep the journal as the durable replay source; neither ACP v1 nor a WebSocket connection alone guarantees missed-event recovery.
+- Embed Pi through its SDK in the future host. Use a small authenticated pibarm protocol aligned with Pi RPC for first-party clients; defer ACP until a concrete generic client needs an adapter.
+- Keep Pi entries plus the operational journal as the durable replay sources; a WebSocket connection alone never guarantees missed-event recovery.
 - Treat Tailscale, SSH forwarding, and WebSocket as transport/security choices, not agent-protocol semantics.
 
 ## Measurement ladder

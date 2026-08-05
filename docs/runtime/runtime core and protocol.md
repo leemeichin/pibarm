@@ -62,43 +62,36 @@ Initial host-owned kinds are `client_attached`, `client_detached`, `input_owner_
 
 Reattach combines Pi entries after the client's last stable entry id, host events after its last `seq`, and the live event tail. Capture and transcripts read Pi's session; host services read the operational journal. Obsidian continues to read Pi session data through its optional extension.
 
-## ACP boundary (D2)
+## Pibarm host protocol (D2)
 
-ACP v1 is the canonical client model. The host implements standard ACP methods where the semantics match and uses underscore-prefixed extension methods for pibarm runtime services. It never adds custom root fields to ACP types; versioned pibarm data lives under `_meta.pibarm`.
+M1 uses the versioned [[host protocol]] rather than implementing ACP. Pi 0.81 and current 0.83 expose SDK and RPC surfaces but no ACP adapter, and no current pibarm client requires generic editor interoperability. The host embeds Pi through `AgentSessionRuntime`, aligns session commands/events with Pi RPC where useful, and adds only what a long-lived multi-client host needs: authenticated identity, session ids, adoption, capability negotiation, and durable replay.
 
-| Capability                       | ACP surface                                                                             |
-| -------------------------------- | --------------------------------------------------------------------------------------- |
-| initialize and negotiate         | `initialize`; standard capabilities plus `agentCapabilities._meta.pibarm`               |
-| discover/create/resume a session | `session/list`, `session/new`, `session/load`                                           |
-| prompt, stream, cancel           | `session/prompt`, `session/update`, `session/cancel`                                    |
-| tool progress and permission     | ACP tool-call updates and `session/request_permission`                                  |
-| plan projection                  | ACP `plan` session updates; validation, revisions, and approval state in `_meta.pibarm` |
-| precise conversation replay      | `_pibarm/session/entries` after a stable Pi entry id                                    |
-| precise operational replay       | `_pibarm/journal/read` after a host sequence                                            |
-| approve/refine/execute a plan    | `_pibarm/plan/approve`, `_pibarm/plan/refine`, `_pibarm/plan/execute`                   |
-| rich planning questions          | `_pibarm/question/create`; map to standard elicitation when that RFD is ratified        |
-| child agents and worktrees       | `_pibarm/agent/*`, `_pibarm/worktree/*`                                                 |
-| watchers, forge, tasks, settings | `_pibarm/watcher/*`, `_pibarm/forge/*`, `_pibarm/task/*`, `_pibarm/settings/*`          |
+| Capability                       | Host protocol surface                                         |
+| -------------------------------- | ------------------------------------------------------------- |
+| authenticate and negotiate       | `host.hello`, `host.capabilities`                             |
+| discover/create/adopt a session  | `session.list`, `session.create`, `session.attach`            |
+| prompt, stream, cancel           | `session.prompt`, `session.event`, `session.cancel`           |
+| detach/close                     | `session.detach`, `session.close`                             |
+| precise conversation replay      | `session.entries` after a stable Pi entry id                  |
+| precise operational replay       | `journal.read` after a host sequence                          |
+| plan/question/worktree services  | `plan.*`, `question.*`, `worktree.*`                          |
+| agents, watchers, forge and task | `agent.*`, `watcher.*`, `forge.*`, `task.*`, capability-gated |
 
-Generic ACP clients can create/load sessions, prompt, stream tool and plan updates, cancel, and answer standard permission requests. First-party clients inspect `_meta.pibarm` before showing extension UI. Unknown `_pibarm/*` notifications are ignored and unknown requests receive normal JSON-RPC method-not-found responses.
-
-ACP's structured elicitation and remote Streamable HTTP/WebSocket work are still RFDs. Until they land, pibarm keeps its richer question schema namespaced and treats WebSocket as a documented custom ACP transport, not as standard ACP.
+Unknown methods return a stable method-not-found response. ACP can be a later adapter over these services if a real generic client needs it; it is neither an M1 acceptance requirement nor pibarmd's internal transport.
 
 ### Transports
 
-- **Standard interoperability:** `pibarm acp` is a newline-delimited stdio adapter. An editor launches it as an ACP agent; it connects to or starts the local host.
-- **Local first-party clients:** unix socket with the same JSON-RPC messages and lifecycle.
-- **Browser/native remote clients:** one same-origin WebSocket carrying ACP JSON-RPC messages. Revisit only the transport adapter when ACP's remote transport is ratified.
+- **Local clients:** newline-delimited JSON over a `0600` Unix socket.
+- **Browser/native remote clients:** one JSON envelope per same-origin WebSocket message, loopback-bound by default.
+- **Supervision:** `/health` exposes status only; it is not a control surface.
 
-ACP v1 transport does not provide missed-event replay. `session/load` supplies the standard conversation replay. First-party reconnect uses `_pibarm/session/entries` for Pi entries after a stable entry id and `_pibarm/journal/read` for host events after a sequence. Both stores remain durable rather than relying on connection affinity or in-flight delivery.
-
-Auth is outside ACP message semantics: a host bearer credential is minted on first run and stored `0600`; unix-socket clients rely on filesystem permissions. Browser and remote handling is defined in [[security, permissions and notifications]].
+Every connection starts with `host.hello`. WebSocket clients supply the host bearer credential minted at first run and stored `0600`; Unix-socket clients rely on filesystem permissions. Browser origins are loopback or explicitly allowlisted. Reconnect combines `session.entries` after the last Pi entry id, `journal.read` after the last host sequence, then both live tails. Details are in [[host protocol]] and [[security, permissions and notifications]].
 
 ## Pi SDK adapter (D4) — the M1 spike
 
 The [completed spike](pi%20driver%20spike.md) selects one directly embedded `AgentSessionRuntime` per session. A small, reusable Pi extension factory supplies host policy and elicitation hooks; pibarmd owns lifetime and authenticated client adoption. Pi RPC remains an interoperability and conformance surface, not the daemon's internal single-client transport.
 
-The adapter maps Pi lifecycle and message/tool events to live ACP updates while Pi's own session entries remain the conversation record. Host policy intercepts tool calls before execution. Pi's runtime owns model/provider setup, resource loading, context compaction, cancellation, and session replacement rather than pibarm reproducing them.
+The adapter maps Pi lifecycle and message/tool events to live host-protocol updates while Pi's own session entries remain the conversation record. Host policy intercepts tool calls before execution. Pi's runtime owns model/provider setup, resource loading, context compaction, cancellation, and session replacement rather than pibarm reproducing them.
 
 The completed #56 spike validates the documented SDK path, not a choice between SDK and terminal scraping. Its driver-selection criteria are:
 
@@ -107,7 +100,7 @@ The completed #56 spike validates the documented SDK path, not a choice between 
 - apply a real model/thinking/tool preset and cancel a turn cleanly
 - bind extension UI without a TUI, reload resources, replace a session, and rebind the host event sink
 
-The M1 host—not the driver spike—must then complete plan → rich elicit → approve → worktree execute with no TUI, expose the session through ACP transports, and restart without losing either replay cursor or pending-question state. Those acceptance paths belong to #57–#62 and #65, and close the #51 epic only when integrated.
+The M1 host—not the driver spike—must then complete plan → rich elicit → approve → worktree execute with no TUI, expose the session through the authenticated host transports, and restart without losing either replay cursor or pending-question state. Those acceptance paths belong to #57–#62 and #65, and close the #51 epic only when integrated.
 
 A missing SDK hook is recorded as a pinned compatibility gap and upstreamed or handled in the thin adapter. Pty parsing is not a fallback: it would create a second lossy state model and fail the safety/replay requirements.
 
@@ -116,15 +109,15 @@ A missing SDK hook is recorded as a pinned compatibility gap and upstreamed or h
 The pibarm CLI experience keeps two paths (PRD open question resolved as recommended):
 
 1. **Standalone** (today's behaviour): extensions in-process with pi. Nothing changes for existing users.
-2. **Attached**: `pibarm attach [session]` — a TUI ACP client of the host. Agent rendering in this mode may target tmux or Zellij panes (D5): the CLI renderer subscribes to `_pibarm/agent/*` events and maps them through the same adapters `agent-runner.ts` uses today.
+2. **Attached**: `pibarm attach [session]` — a terminal client of the host protocol. Agent rendering in this mode may target tmux or Zellij panes (D5): the CLI renderer subscribes to `agent.*` events and maps them through the same adapters `agent-runner.ts` uses today.
 
 Shared behaviour lives in `lib/` so the two paths cannot drift; the standalone path is the regression baseline for the host refactor.
 
 ## Issue seeds (M1)
 
 - Pi `AgentSessionRuntime` adapter spike against the exit criteria
-- ACP stdio adapter and conformance fixtures for the standard session subset
-- `pibarmd` skeleton: gateway, auth token, ACP initialization/capability handshake
+- pibarm host protocol types + conformance fixtures for the supported session subset
+- `pibarmd` skeleton: Unix/WebSocket gateway, auth token, `host.hello` capability handshake
 - operational journal writer/reader + bounded-payload sidecars (no duplicate transcript) and Pi-entry replay by stable id
 - session manager: create/attach/input/detach/close
 - extract plan/elicitation logic from `plan-worktree.ts` into host service + extension binding

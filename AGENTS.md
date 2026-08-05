@@ -34,6 +34,7 @@ This repo manages local pi skills, extensions, prompts, and project config. Trea
 - Keep active tools' `description`, `promptSnippet`, and `promptGuidelines` specific and operational. Deferred tools should rely on `description` and omit prompt metadata so additive loading preserves the prompt prefix.
 - Avoid long-running background resources in extension factories; start session-scoped resources from events/commands/tools and clean them up on shutdown.
 - Keep user-facing commands concise and documented in `README.md`.
+- Keep PR `## Test plan` sections short and user-facing: give reviewers simple manual steps to try the feature and the expected result. Do not list automated test commands, check names, or passing-test counts; CI already reports them.
 - When adding tools or commands, update relevant skills and preset examples.
 - Prefer `gh`/`hut` wrapper extensions for forge operations; never add API tokens to repo config.
 - For Python, Ruby/Rails, and TypeScript/React/Vue/Vite work, load the matching skill and run the smallest relevant check.

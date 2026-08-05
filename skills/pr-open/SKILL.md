@@ -26,7 +26,9 @@ cat > "$tmp" <<'EOF'
 - ...
 
 ## Test plan
-- ...
+- Open or run ...
+- Try ...
+- Confirm ...
 EOF
 
 gh pr create --title "..." --body-file "$tmp"
@@ -35,6 +37,7 @@ gh pr create --title "..." --body-file "$tmp"
 Rules:
 
 - Never pass multiline Markdown through `--body "...\n..."`.
+- Keep Test plan to 2–4 simple, user-facing manual steps and expected results. Do not list automated test commands, CI checks, or passing-test counts; CI already reports them.
 - Use `--draft` if the user asks for draft or checks are unfinished.
 - If a PR already exists for the branch, use `gh pr edit --body-file "$tmp"` instead of creating a duplicate.
 - Always start the watcher after creating or updating the PR. GitHub uses PR/check status; SourceHut uses forge-native builds; unsupported forges need an explicit `watchCommand`.

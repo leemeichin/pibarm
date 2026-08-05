@@ -2,10 +2,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import {
   emitAttention,
   emitTaskEvent,
+  isDelegationContextRequest,
+  isPibarmTaskEvent,
   PIBARM_DELEGATION_CONTEXT_CHANNEL,
   PIBARM_TASK_CHANNEL,
-  type DelegationContextRequest,
-  type PibarmTaskEvent,
 } from "./pibarm-events.js";
 import { classifyRequest } from "./marionette-routing.js";
 import { getPibarmSettings } from "./pibarm-settings.js";
@@ -344,8 +344,8 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
     if (humanIdentity) request.respond(humanIdentity);
   });
   pi.events.on(PIBARM_DELEGATION_CONTEXT_CHANNEL, (value) => {
-    const request = value as DelegationContextRequest;
-    if (request?.version !== 1 || !projection?.node || !api?.getBinding()) return;
+    if (!isDelegationContextRequest(value) || !projection?.node || !api?.getBinding()) return;
+    const request = value;
     request.respond({
       cwd: request.kind === "worktree" ? undefined : executionRoot(),
       prompt: `Managed work packet (return evidence only; the parent owns transitions):\n${JSON.stringify({
@@ -357,8 +357,9 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
     });
   });
   pi.events.on(PIBARM_TASK_CHANNEL, (value) => {
-    const event = value as PibarmTaskEvent;
-    if (event?.operation !== "upsert" || !["done", "failed"].includes(event.task.status)) return;
+    if (!isPibarmTaskEvent(value) || value.operation !== "upsert" || !["done", "failed"].includes(value.task.status))
+      return;
+    const event = value;
     if (!api?.getBinding() || event.task.kind === "todo" || event.task.kind === "marionette") return;
     void api
       .execute({

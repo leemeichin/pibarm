@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { detectPrRefs, offerPrWatcher } from "../extensions/agent-presets.js";
+import { PIBARM_WATCH_REQUEST_CHANNEL } from "../lib/pibarm-events.js";
 
 describe("preset example", () => {
   test("uses the standard delegation tools without a second pane API", async () => {
@@ -33,19 +34,20 @@ describe("offerPrWatcher", () => {
   const output = "Opened PR #12 for the fix";
 
   test("does nothing in headless runs", async () => {
-    // Regression: !hasUI used to auto-queue a watcher without confirmation.
-    const sent: string[] = [];
-    const pi = { sendUserMessage: (text: string) => void sent.push(text) };
+    const emitted: unknown[] = [];
+    const pi = { events: { emit: (_channel: string, value: unknown) => void emitted.push(value) } };
     await offerPrWatcher(pi as never, { hasUI: false }, output, "run_subagent");
-    expect(sent).toEqual([]);
+    expect(emitted).toEqual([]);
   });
 
-  test("queues the watcher without asking for confirmation", async () => {
-    const sent: string[] = [];
-    const pi = { sendUserMessage: (text: string) => void sent.push(text) };
-    const ctx = { hasUI: true, ui: { confirm: async () => Promise.reject(new Error("must not prompt")) } };
-    await offerPrWatcher(pi as never, ctx, output, "run_subagent");
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain("Start watch_agent immediately");
+  test("emits an optional watcher request without another model turn", async () => {
+    const emitted: Array<{ channel: string; value: unknown }> = [];
+    const pi = {
+      events: { emit: (channel: string, value: unknown) => void emitted.push({ channel, value }) },
+    };
+    await offerPrWatcher(pi as never, { hasUI: true }, output, "run_subagent");
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.channel).toBe(PIBARM_WATCH_REQUEST_CHANNEL);
+    expect(emitted[0]?.value).toMatchObject({ version: 1, source: "run_subagent", pr: "12" });
   });
 });

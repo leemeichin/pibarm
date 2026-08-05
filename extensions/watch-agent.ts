@@ -5,7 +5,12 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { selectAgentModelRef } from "../lib/current-model.js";
-import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
+import {
+  collectDelegationContext,
+  emitTaskEvent,
+  isPibarmWatchRequest,
+  PIBARM_WATCH_REQUEST_CHANNEL,
+} from "../lib/pibarm-events.js";
 import { clipTail } from "../lib/tool-output.js";
 
 const WATCH_AGENT_PARAMS = Type.Object({
@@ -553,6 +558,7 @@ async function listWatchers() {
 }
 
 export default function watchAgentExtension(pi: ExtensionAPI) {
+  let ctx: ExtensionContext | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let polling = false;
 
@@ -567,6 +573,23 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
     }
   }
 
+  pi.events.on(PIBARM_WATCH_REQUEST_CHANNEL, async (value) => {
+    if (!ctx || !isPibarmWatchRequest(value)) return;
+    const current = ctx;
+    try {
+      const watcher = await startWatcher(pi, current, {
+        pr: value.pr,
+        name: value.name,
+        goal: value.goal,
+        loop: value.loop,
+      });
+      if (!watcher.reused && current.hasUI)
+        current.ui.notify(`Watcher started for ${value.pr} (${value.source}).`, "info");
+    } catch (error) {
+      current.ui.notify(`Could not watch ${value.pr}: ${(error as Error).message}`, "error");
+    }
+  });
+
   pi.registerCommand("watchers", {
     description: "List active watcher sibling agents",
     handler: async (_args, ctx) => ctx.ui.notify(await listWatchers(), "info"),
@@ -577,12 +600,17 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
     handler: async (args, ctx) => ctx.ui.notify(await stopWatcher(pi, ctx, args.trim() || undefined), "info"),
   });
 
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", async (_event, current) => {
+    ctx = current;
     if (pollTimer) clearInterval(pollTimer);
-    await adoptWatchers(pi, ctx);
+    await adoptWatchers(pi, current);
     await poll();
     pollTimer = setInterval(() => void poll().catch(() => undefined), 1000);
     pollTimer.unref();
+  });
+
+  pi.on("session_tree", (_event, current) => {
+    ctx = current;
   });
 
   pi.on("turn_end", async () => poll());
@@ -590,6 +618,7 @@ export default function watchAgentExtension(pi: ExtensionAPI) {
   pi.on("session_shutdown", async () => {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = undefined;
+    ctx = undefined;
   });
 
   pi.registerTool({

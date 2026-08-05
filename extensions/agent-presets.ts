@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { registerChildAgentRunner } from "../lib/agent-runner.js";
 import { selectAgentModelRef } from "../lib/current-model.js";
-import { collectDelegationContext, emitTaskEvent } from "../lib/pibarm-events.js";
+import { collectDelegationContext, emitTaskEvent, emitWatchRequest } from "../lib/pibarm-events.js";
 import { clipTail } from "../lib/tool-output.js";
 
 interface Preset {
@@ -88,22 +88,13 @@ export function detectPrRefs(text: string): string[] {
   return [...refs];
 }
 
-export async function offerPrWatcher(
-  pi: Pick<ExtensionAPI, "sendUserMessage">,
-  ctx: any,
-  output: string,
-  source: string,
-) {
+export async function offerPrWatcher(pi: Pick<ExtensionAPI, "events">, ctx: any, output: string, source: string) {
   // A headless parent exits before watcher feedback can return; interactive
-  // sessions start the watcher automatically so opened PRs are not orphaned.
+  // sessions ask the optional watcher extension directly instead of spending
+  // another model turn discovering and calling its tool.
   if (!ctx.hasUI) return;
-  const refs = detectPrRefs(output);
-  if (!refs.length) return;
-  const pr = refs[0];
-  pi.sendUserMessage(
-    `Subagent ${source} opened PR ${pr}. Start watch_agent immediately for review comments, failed checks, requested changes, and actionable CI updates while this parent session remains active.`,
-    { deliverAs: "followUp" },
-  );
+  const pr = detectPrRefs(output)[0];
+  if (pr) emitWatchRequest(pi, { source, pr });
 }
 
 async function applyPreset(pi: ExtensionAPI, ctx: any, name: string): Promise<boolean> {

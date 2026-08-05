@@ -18,11 +18,20 @@ const HUMAN_IDENTITY = "marionette:human:v1";
 type ProjectionStatus =
   | "active"
   | "awaiting-observation"
+  | "awaiting-operator"
+  | "awaiting-external"
   | "awaiting-elicitation"
   | "waiting-timeout"
   | "awaiting-human"
   | "stranded"
   | "completed";
+
+interface InterventionChoice {
+  id: string;
+  label: string;
+  target?: string | null;
+  targetTitle?: string | null;
+}
 
 interface Projection {
   runId: string;
@@ -31,7 +40,12 @@ interface Projection {
   node: { id: string; title: string; body?: string; refs?: unknown[] } | null;
   choices: Array<{ id: string; label: string; available?: boolean; human: boolean; dueAt?: string | null }>;
   observations: Array<{ name: string; type: string }>;
-  escalation: { id: string; choices: Array<{ id: string; label: string }>; fallbacks: unknown[] } | null;
+  escalation: {
+    id: string;
+    kind?: "operator" | "external" | "human";
+    choices: InterventionChoice[];
+    fallbacks: unknown[];
+  } | null;
   elicitation?: { id: string; question: string } | null;
   progress?: { steps: number; nodesVisited: number; nodesTotal: number; path: string[] };
   delivery?: unknown;
@@ -57,12 +71,39 @@ interface MarionetteEvent {
   error?: { message: string; code: string };
 }
 
+interface HumanIdentity {
+  id: string;
+  uri?: string;
+}
+
 interface HostApi {
   protocol: string;
   getBinding(): { planFile: string; runId: string } | null;
   getExecution?(): Execution | null;
   startDraft?(request: { prompt: string; path?: string; triggerTurn?: boolean }): Promise<void>;
   execute(command: Record<string, unknown>): Promise<MarionetteEvent>;
+  resolveHumanIdentity?(): Promise<HumanIdentity | null>;
+  humanChoose?(decision: {
+    human: HumanIdentity;
+    choiceId: string;
+    rationale: string;
+    idempotencyKey: string;
+    triggerTurn: boolean;
+  }): Promise<MarionetteEvent>;
+  externalConfirm?(confirmation: {
+    external: HumanIdentity;
+    choiceId: string;
+    rationale: string;
+    evidence: Array<{ provider: string; kind: string; id: string; url: string }>;
+    idempotencyKey: string;
+    triggerTurn: boolean;
+  }): Promise<MarionetteEvent>;
+  humanAnswer?(answer: {
+    human: HumanIdentity;
+    answer: string;
+    idempotencyKey: string;
+    triggerTurn: boolean;
+  }): Promise<MarionetteEvent>;
 }
 
 /**
@@ -78,6 +119,7 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
   let projection: Projection | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let humanIdentity = "";
+  let openInterventionId = "";
 
   function discover() {
     pi.events.emit(DISCOVER, {
@@ -94,11 +136,11 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
   function scheduleAttention(next: Projection) {
     if (timeout) clearTimeout(timeout);
     timeout = undefined;
-    if (next.status === "awaiting-human" && next.escalation) {
+    if (["awaiting-operator", "awaiting-external", "awaiting-human"].includes(next.status) && next.escalation) {
       emitAttention(pi, {
         id: next.escalation.id,
         kind: "human",
-        title: "Marionette needs a decision",
+        title: "Workflow needs a decision",
         body: `${next.node?.title ?? next.node?.id}: ${next.escalation.choices.map((choice) => choice.label).join(" / ")}`,
       });
     }
@@ -157,6 +199,79 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
     }
   }
 
+  async function human(): Promise<HumanIdentity> {
+    return (await api?.resolveHumanIdentity?.()) ?? { id: humanIdentity || "operator" };
+  }
+
+  function choiceDisplay(choice: InterventionChoice): string {
+    return choice.label;
+  }
+
+  async function openIntervention(next: Projection): Promise<void> {
+    if (!ctx?.hasUI || !api) return;
+    if (next.status === "awaiting-elicitation" && !api.humanAnswer) return;
+    if (next.status === "awaiting-external" && !api.externalConfirm) return;
+    if (["awaiting-operator", "awaiting-human"].includes(next.status) && !api.humanChoose) return;
+    const id = next.escalation?.id ?? next.elicitation?.id;
+    if (!id || openInterventionId === id) return;
+    openInterventionId = id;
+    ctx.ui.setWidget("marionette-escalation", undefined);
+    try {
+      if (next.status === "awaiting-elicitation" && next.elicitation && api.humanAnswer) {
+        const answer = (await ctx.ui.editor(next.elicitation.question, ""))?.trim();
+        if (!answer) return;
+        handleEvent(
+          await api.humanAnswer({
+            human: await human(),
+            answer,
+            idempotencyKey: `host:${id}:answer`,
+            triggerTurn: true,
+          }),
+        );
+        return;
+      }
+      const escalation = next.escalation;
+      if (!escalation) return;
+      const displays = escalation.choices.map(choiceDisplay);
+      const selected = await ctx.ui.select(next.node?.title ?? "Choose an outcome", displays);
+      const choice = escalation.choices[displays.indexOf(selected ?? "")];
+      if (!choice) return;
+      if (next.status === "awaiting-external" && api.externalConfirm) {
+        const evidenceUrl = (await ctx.ui.input("Evidence URL", "https://…"))?.trim();
+        if (!evidenceUrl || !/^https?:\/\//.test(evidenceUrl)) {
+          if (evidenceUrl) ctx.ui.notify("A high-risk confirmation needs an HTTP(S) evidence URL.", "error");
+          return;
+        }
+        handleEvent(
+          await api.externalConfirm({
+            external: await human(),
+            choiceId: choice.id,
+            rationale: `Confirmed “${choice.label}” in the workflow dialog.`,
+            evidence: [{ provider: "url", kind: "evidence", id: evidenceUrl, url: evidenceUrl }],
+            idempotencyKey: `host:${id}:${choice.id}:${evidenceUrl}`,
+            triggerTurn: true,
+          }),
+        );
+        return;
+      }
+      if (api.humanChoose) {
+        handleEvent(
+          await api.humanChoose({
+            human: await human(),
+            choiceId: choice.id,
+            rationale: `Selected “${choice.label}” in the workflow dialog.`,
+            idempotencyKey: `host:${id}:${choice.id}`,
+            triggerTurn: true,
+          }),
+        );
+      }
+    } catch (error) {
+      ctx.ui.notify(`Workflow intervention failed: ${(error as Error).message}`, "error");
+    } finally {
+      openInterventionId = "";
+    }
+  }
+
   function updateProjection(next: Projection) {
     projection = next;
     const status =
@@ -164,7 +279,13 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
         ? "done"
         : next.status === "stranded"
           ? "failed"
-          : ["awaiting-human", "awaiting-elicitation", "waiting-timeout"].includes(next.status)
+          : [
+                "awaiting-operator",
+                "awaiting-external",
+                "awaiting-human",
+                "awaiting-elicitation",
+                "waiting-timeout",
+              ].includes(next.status)
             ? "waiting"
             : "running";
     const progress = next.progress ? `${next.progress.nodesVisited}/${next.progress.nodesTotal}` : `r${next.revision}`;
@@ -173,13 +294,14 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
       task: {
         id: `marionette:${next.runId}`,
         kind: "marionette",
-        label: `mar ${next.node?.id ?? next.status}`,
+        label: `workflow ${next.node?.id ?? next.status}`,
         status,
         session: next.runId,
         detail: progress,
       },
     });
     scheduleAttention(next);
+    void openIntervention(next);
   }
 
   function handleEvent(event: MarionetteEvent) {
@@ -226,16 +348,12 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
     if (request?.version !== 1 || !projection?.node || !api?.getBinding()) return;
     request.respond({
       cwd: request.kind === "worktree" ? undefined : executionRoot(),
-      prompt: `Marionette phase work packet (child agents return evidence only; do not bind or advance the run):\n${JSON.stringify(
-        {
-          runId: projection.runId,
-          status: projection.status,
-          node: projection.node,
-          choices: projection.choices,
-          delivery: projection.delivery,
-          executionRoot: executionRoot(),
-        },
-      )}`,
+      prompt: `Managed work packet (return evidence only; the parent owns transitions):\n${JSON.stringify({
+        task: projection.node.body ?? projection.node.title,
+        refs: projection.node.refs ?? [],
+        outcomes: projection.choices.filter((choice) => choice.available !== false).map((choice) => choice.label),
+        executionRoot: executionRoot(),
+      })}`,
     });
   });
   pi.events.on(PIBARM_TASK_CHANNEL, (value) => {
@@ -294,5 +412,6 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
     timeout = undefined;
     ctx = undefined;
     projection = undefined;
+    openInterventionId = "";
   });
 }

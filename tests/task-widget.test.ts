@@ -3,8 +3,10 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import {
   applyTaskEvent,
   getTasks,
+  renderAgentSidebar,
   renderTaskPills,
   resetTasks,
+  updateTaskWidget,
   type AgentTask,
   type TodoItem,
 } from "../lib/task-widget.js";
@@ -32,6 +34,53 @@ describe("task event reducer", () => {
     expect(getTasks().map((task) => task.id)).toEqual(["agent:1"]);
     applyTaskEvent({ version: 1, at: "now", operation: "remove", id: "agent:1" });
     expect(getTasks()).toEqual([]);
+  });
+
+  test("keeps delegated work out of the multi-line widget", () => {
+    resetTasks();
+    applyTaskEvent({
+      version: 1,
+      at: "now",
+      operation: "upsert",
+      task: { id: "agent:1", kind: "agent", label: "sub scout", status: "running" },
+    });
+    let status: string | undefined;
+    let widget: unknown = "not-cleared";
+    updateTaskWidget({
+      mode: "json",
+      ui: {
+        setStatus(_id: string, value: string | undefined) {
+          status = value;
+        },
+        setWidget(_id: string, value: unknown) {
+          widget = value;
+        },
+      },
+    } as never);
+    expect(status).toBe("running 1");
+    expect(widget).toBeUndefined();
+    resetTasks();
+  });
+});
+
+describe("renderAgentSidebar", () => {
+  test("lists only active subagents and worktree agents vertically", () => {
+    const lines = renderAgentSidebar(
+      [
+        { id: "a", kind: "agent", label: "sub scout", status: "running", session: "sonnet" },
+        { id: "b", kind: "agent", label: "sub done", status: "done" },
+        { id: "c", kind: "worktree", label: "wt feature", status: "waiting" },
+        { id: "d", kind: "watcher", label: "PR checks", status: "running" },
+      ],
+      36,
+    );
+
+    expect(lines.join("\n")).toContain("sub scout");
+    expect(lines.join("\n")).toContain("wt feature");
+    expect(lines.join("\n")).not.toContain("sub done");
+    expect(lines.join("\n")).not.toContain("PR checks");
+    expect(lines.filter((line) => line.includes("sub scout") || line.includes("wt feature"))).toHaveLength(2);
+    for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(36);
   });
 });
 
@@ -85,8 +134,8 @@ describe("renderTaskPills", () => {
     const lines = renderTaskPills(todos, agents, 48, theme);
     for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(48);
 
-    // TaskPill term form: dim guillemets, muted todo marks, pea done,
-    // mustard running, tomato failed, plain-text labels, muted metadata.
+    // TaskPill term form: dim guillemets, muted todo marks, teal done,
+    // orange running/failed, plain-text labels, muted metadata.
     expect(tones).toContain("dim");
     expect(tones).toContain("muted");
     expect(tones).toContain("success");
@@ -96,7 +145,7 @@ describe("renderTaskPills", () => {
     expect(tones).toContain("accent");
   });
 
-  test("uses the website's lighter chrome and warm metadata hierarchy in light mode", () => {
+  test("uses lighter chrome and clear metadata hierarchy in light mode", () => {
     const styled: Array<[string, string]> = [];
     const theme = {
       name: "pibarm-light",

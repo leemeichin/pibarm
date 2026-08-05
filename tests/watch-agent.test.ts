@@ -3,7 +3,15 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildWatcherScript, defaultWatchCommand, type WatcherScriptOptions } from "../extensions/watch-agent.js";
+import {
+  buildWatcherScript,
+  DEFAULT_WATCHER_MAX_AGE_SECONDS,
+  defaultWatchCommand,
+  watcherKey,
+  watcherMaxIterations,
+  watcherPiArgs,
+  type WatcherScriptOptions,
+} from "../extensions/watch-agent.js";
 
 async function makeScript(overrides: Partial<WatcherScriptOptions> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "pibarm-watch-"));
@@ -25,6 +33,42 @@ async function makeScript(overrides: Partial<WatcherScriptOptions> = {}) {
   await writeFile(scriptPath, buildWatcherScript(options), { encoding: "utf8", mode: 0o700 });
   return { dir, options, scriptPath };
 }
+
+describe("watcherPiArgs", () => {
+  test("loads only the package copy that launched the watcher", () => {
+    expect(watcherPiArgs("/worktree/pibarm", "/tmp/prompt.md", "provider/model", ["bash", "github_pr_status"])).toEqual(
+      [
+        "pi",
+        "-p",
+        "--no-session",
+        "--no-extensions",
+        "--extension",
+        "/worktree/pibarm",
+        "--model",
+        "provider/model",
+        "--tools",
+        "bash,github_pr_status",
+        "@/tmp/prompt.md",
+      ],
+    );
+  });
+});
+
+describe("watcher bounds", () => {
+  test("uses a seven-day default while honoring positive explicit iteration limits", () => {
+    expect(watcherMaxIterations(300)).toBe(DEFAULT_WATCHER_MAX_AGE_SECONDS / 300);
+    expect(watcherMaxIterations(300, 12)).toBe(12);
+    expect(watcherMaxIterations(300, 0)).toBe(DEFAULT_WATCHER_MAX_AGE_SECONDS / 300);
+  });
+
+  test("canonicalizes equivalent GitHub PR targets", () => {
+    const remote = "git@github.com:leemeichin/pibarm.git";
+    expect(watcherKey("12", "ignored", remote)).toBe("pr:leemeichin/pibarm#12");
+    expect(watcherKey("https://github.com/leemeichin/pibarm/pull/12", "ignored", remote)).toBe(
+      "pr:leemeichin/pibarm#12",
+    );
+  });
+});
 
 describe("buildWatcherScript", () => {
   test("falls back across sha256sum/shasum/cksum instead of requiring shasum", () => {
@@ -70,6 +114,30 @@ describe("buildWatcherScript", () => {
     expect(status.trim()).toBe("stopped");
     const log = await readFile(options.logPath, "utf8");
     expect(log).not.toContain("change detected");
+  });
+
+  test("does not spend a model call on a failed watch command", async () => {
+    const { dir, options, scriptPath } = await makeScript({
+      watchCommand: "echo unavailable >&2; exit 1",
+      piCommand: "touch agent-ran",
+    });
+    const result = spawnSync("bash", [scriptPath], { cwd: dir, encoding: "utf8", timeout: 20000 });
+    expect(result.status).toBe(0);
+    expect(await Bun.file(join(dir, "agent-ran")).exists()).toBeFalse();
+    expect(await readFile(options.statusPath, "utf8")).toContain("max iterations reached");
+    expect(await readFile(options.logPath, "utf8")).toContain("watch command failed");
+  });
+
+  test("stops a PR watcher after reporting a terminal state", async () => {
+    const { options, scriptPath } = await makeScript({
+      watchCommand: `printf '%s\\n' '{"state":"MERGED"}'`,
+      maxIterations: 5,
+      stopOnTerminalPr: true,
+    });
+    const result = spawnSync("bash", [scriptPath], { encoding: "utf8", timeout: 20000 });
+    expect(result.status).toBe(0);
+    expect(await readFile(options.statusPath, "utf8")).toContain("pull request reached terminal state");
+    expect(buildWatcherScript(options)).toContain("agent timed out after 600s");
   });
 });
 

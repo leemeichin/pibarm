@@ -4,7 +4,14 @@ import marionetteIntegration from "../extensions/marionette.js";
 import { collectDelegationContext } from "../lib/pibarm-events.js";
 import { classifyRequest } from "../lib/marionette-routing.js";
 
-function fakeRuntime() {
+function fakeRuntime(
+  options: {
+    hasUI?: boolean;
+    select?: (title: string, choices: string[]) => Promise<string | undefined>;
+    editor?: (title: string, initial: string) => Promise<string | undefined>;
+    input?: (title: string, placeholder: string) => Promise<string | undefined>;
+  } = {},
+) {
   const commands = new Map<string, any>();
   const hooks = new Map<string, any[]>();
   const bus = new Map<string, Set<(value: unknown) => void>>();
@@ -40,7 +47,7 @@ function fakeRuntime() {
   };
   const ctx = {
     cwd: "/repo",
-    hasUI: false,
+    hasUI: options.hasUI ?? false,
     mode: "tui",
     isProjectTrusted: () => true,
     sessionManager: { getSessionId: () => "session-12345678", getBranch: () => [] },
@@ -48,9 +55,9 @@ function fakeRuntime() {
       setStatus() {},
       notify() {},
       setWidget() {},
-      editor: async () => undefined,
-      input: async () => undefined,
-      select: async () => undefined,
+      editor: options.editor ?? (async () => undefined),
+      input: options.input ?? (async () => undefined),
+      select: options.select ?? (async () => undefined),
     },
   };
   marionetteIntegration(pi as never);
@@ -131,6 +138,147 @@ describe("Marionette request routing", () => {
     });
     expect(delegated.prompt).toContain("return evidence only");
     expect(delegated.prompt).toContain("Implement the phase");
+    expect(delegated.prompt).toContain('"outcomes":["Done"]');
+    expect(delegated.prompt).not.toContain("Marionette");
+    expect(delegated.prompt).not.toContain("build#0");
     bound = false;
+  });
+
+  test("opens named operator choices automatically without exposing internal ids", async () => {
+    const shown: string[][] = [];
+    const fake = fakeRuntime({
+      hasUI: true,
+      select: async (_title, choices) => {
+        shown.push(choices);
+        return choices[0];
+      },
+    });
+    const decisions: unknown[] = [];
+    fake.pi.events.emit("marionette:ready:v1", {
+      protocol: "1.6.0",
+      getBinding: () => ({ planFile: "/repo/plan.mar", runId: "run-1" }),
+      getExecution: () => ({ executionRoot: "/repo/.pi/wt/plan", target: "worktree" }),
+      execute: async () => ({ kind: "runtime.result" }),
+      resolveHumanIdentity: async () => ({ id: "operator" }),
+      humanChoose: async (decision: unknown) => {
+        decisions.push(decision);
+        return {
+          kind: "runtime.result",
+          projection: {
+            runId: "run-1",
+            revision: 3,
+            status: "completed",
+            node: null,
+            choices: [],
+            observations: [],
+            escalation: null,
+          },
+        };
+      },
+    });
+    await fake.hooks.get("session_start")![0]({ reason: "startup" }, fake.ctx);
+    fake.pi.events.emit("marionette:event:v1", {
+      protocol: "1.6.0",
+      kind: "runtime.result",
+      projection: {
+        runId: "run-1",
+        revision: 2,
+        status: "awaiting-operator",
+        node: { id: "approval", title: "Review the result", body: "Choose whether to ship." },
+        choices: [{ id: "approval#0", label: "Ship it", human: false }],
+        observations: [],
+        escalation: {
+          id: "escalation-1",
+          kind: "operator",
+          choices: [{ id: "approval#0", label: "Ship it", target: "END", targetTitle: "Finish" }],
+          fallbacks: [],
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(shown).toEqual([["Ship it"]]);
+    expect(shown.flat().join(" ")).not.toContain("approval#0");
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ choiceId: "approval#0", human: { id: "operator" } });
+  });
+
+  test("opens text and high-risk evidence interventions through native UI", async () => {
+    const fake = fakeRuntime({
+      hasUI: true,
+      select: async (_title, choices) => choices[0],
+      editor: async () => "Linux and macOS",
+      input: async () => "https://example.com/review/12",
+    });
+    const answers: unknown[] = [];
+    const confirmations: unknown[] = [];
+    const completed = {
+      kind: "runtime.result",
+      projection: {
+        runId: "run-1",
+        revision: 4,
+        status: "completed",
+        node: null,
+        choices: [],
+        observations: [],
+        escalation: null,
+      },
+    };
+    fake.pi.events.emit("marionette:ready:v1", {
+      protocol: "1.6.0",
+      getBinding: () => ({ planFile: "/repo/plan.mar", runId: "run-1" }),
+      getExecution: () => ({ executionRoot: "/repo/.pi/wt/plan", target: "worktree" }),
+      execute: async () => ({ kind: "runtime.result" }),
+      resolveHumanIdentity: async () => ({ id: "operator" }),
+      humanAnswer: async (answer: unknown) => {
+        answers.push(answer);
+        return completed;
+      },
+      externalConfirm: async (confirmation: unknown) => {
+        confirmations.push(confirmation);
+        return completed;
+      },
+    });
+    await fake.hooks.get("session_start")![0]({ reason: "startup" }, fake.ctx);
+
+    fake.pi.events.emit("marionette:event:v1", {
+      kind: "runtime.result",
+      projection: {
+        runId: "run-1",
+        revision: 2,
+        status: "awaiting-elicitation",
+        node: { id: "targets", title: "Choose targets", body: "Supply target platforms." },
+        choices: [],
+        observations: [],
+        escalation: null,
+        elicitation: { id: "input-1", question: "Which platforms?" },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answers[0]).toMatchObject({ answer: "Linux and macOS", human: { id: "operator" } });
+
+    fake.pi.events.emit("marionette:event:v1", {
+      kind: "runtime.result",
+      projection: {
+        runId: "run-1",
+        revision: 3,
+        status: "awaiting-external",
+        node: { id: "release", title: "Release", body: "Confirm the production release." },
+        choices: [{ id: "release#0", label: "Release approved", human: true }],
+        observations: [],
+        escalation: {
+          id: "external-1",
+          kind: "external",
+          choices: [{ id: "release#0", label: "Release approved", target: "END" }],
+          fallbacks: [],
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(confirmations[0]).toMatchObject({
+      choiceId: "release#0",
+      external: { id: "operator" },
+      evidence: [{ url: "https://example.com/review/12" }],
+    });
   });
 });

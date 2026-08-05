@@ -10,7 +10,7 @@ Enable the repository and forge tools with `search_tools` if they are inactive.
 ## Flow
 
 1. Identify forge and branch with `repo_status` or `forge_status`.
-2. Use `forge_pr_status` and `forge_ci_status` before reviewing.
+2. Use `forge_pr_status` and `forge_ci_status` before reviewing. If `github_stack_status` identifies a GitHub stack, review the selected layer against its immediate base and note dependent layers.
 3. If forge detection is unclear, use `/forge` or `forge_status`; pibarm asks once and remembers the choice.
 4. Inspect the diff locally with `git diff`/`git show`.
 5. Run the smallest relevant checks.

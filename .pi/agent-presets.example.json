@@ -17,6 +17,7 @@
         "forge_status",
         "forge_prs",
         "forge_pr_status",
+        "github_stack_status",
         "forge_ci_status",
         "forge_tickets"
       ]
@@ -47,6 +48,7 @@
         "forge_status",
         "forge_prs",
         "forge_pr_status",
+        "github_stack_status",
         "forge_ci_status",
         "forge_tickets"
       ]

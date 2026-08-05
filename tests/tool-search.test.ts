@@ -30,6 +30,7 @@ describe("lazy tool policy", () => {
     expect(names("call an MCP server tool")).toEqual(
       expect.arrayContaining(["mcporter_list", "mcporter_call", "mcporter_resource"]),
     );
+    expect(names("stacked pull requests")).toContain("github_stack_status");
     expect(names("semantic LSP diagnostics")).toContain("code_intel");
   });
 
@@ -41,6 +42,7 @@ describe("lazy tool policy", () => {
       "forge_status",
       "forge_prs",
       "forge_pr_status",
+      "github_stack_status",
       "forge_ci_status",
       "forge_tickets",
     ];

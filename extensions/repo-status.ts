@@ -35,8 +35,16 @@ function checkSummary(checks: any[]): StatusPart {
   return { text: " CI", tone: "success" };
 }
 
+export function stackLabel(stack: any): string | undefined {
+  const position = Number(stack?.position);
+  const size = Number(stack?.size);
+  if (!Number.isInteger(position) || !Number.isInteger(size) || position < 1 || position > size) return;
+  return `󰽘 ${position}/${size}`;
+}
+
 function prPart(pr: any): StatusPart {
-  const text = ` #${pr.number}${pr.isDraft ? " draft" : ""}`;
+  const stack = stackLabel(pr.stack);
+  const text = ` #${pr.number}${stack ? ` ${stack}` : ""}${pr.isDraft ? " draft" : ""}`;
   if (pr.isDraft) return { text, tone: "muted" };
   if (pr.state === "MERGED") return { text, tone: "customMessageLabel" };
   if (pr.state === "CLOSED") return { text, tone: "error" };
@@ -192,6 +200,13 @@ async function githubParts(
   const pr = await exec(pi, "gh", ["pr", "view", "--json", "number,state,isDraft,statusCheckRollup,url"], 15000);
   if (pr.code === 0 && pr.stdout) {
     const parsed = JSON.parse(pr.stdout);
+    const stack = await exec(
+      pi,
+      "gh",
+      ["api", `repos/{owner}/{repo}/pulls/${parsed.number}`, "--jq", ".stack // {}"],
+      15000,
+    );
+    if (stack.code === 0 && stack.stdout) parsed.stack = JSON.parse(stack.stdout);
     parts.push(prPart(parsed));
     parts.push(checkSummary(parsed.statusCheckRollup));
     details.github = parsed;

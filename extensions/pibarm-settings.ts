@@ -172,9 +172,9 @@ function buildSettingItems(
     },
     {
       id: "agentPanes.enabled",
-      label: "Agent panes",
-      description: "Render delegated agents in tmux or Zellij panes",
-      currentValue: booleanValue(settings.agentPanes?.enabled !== false),
+      label: "External agent panes",
+      description: "Render delegated agents in tmux or Zellij instead of only in Pi",
+      currentValue: booleanValue(settings.agentPanes?.enabled === true),
       values: ["on", "off"],
     },
     {

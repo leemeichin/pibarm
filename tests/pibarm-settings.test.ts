@@ -40,7 +40,7 @@ describe("mergePibarmSettings", () => {
     expect(settings.obsidian?.autoSync).toBe(true);
   });
 
-  test("reads automatic agent-pane and Marionette settings", () => {
+  test("reads optional agent-pane and managed-workflow settings", () => {
     const settings = mergePibarmSettings(
       { pibarm: { agentPanes: { multiplexer: "zellij" }, marionette: { routing: "auto", human: "reviewer" } } },
       {},

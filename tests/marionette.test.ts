@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import marionetteIntegration from "../extensions/marionette.js";
+import { isMarionetteEvent, isMarionetteHostApi } from "../lib/marionette-integration.js";
 import { collectDelegationContext } from "../lib/pibarm-events.js";
 import { classifyRequest } from "../lib/marionette-routing.js";
 
@@ -71,6 +72,39 @@ describe("Marionette request routing", () => {
     expect(pkg.bundledDependencies ?? []).not.toContain("marionette");
     expect(pkg.pi.extensions).not.toContain("./node_modules/marionette/src/pi-extension.ts");
     expect(pkg.pi.skills).not.toContain("./node_modules/marionette/skills");
+  });
+
+  test("ignores incompatible or malformed standalone extension payloads", async () => {
+    const fake = fakeRuntime();
+    const api = {
+      protocol: "1.6.0",
+      getBinding: () => null,
+      execute: async () => ({ protocol: "1.6.0", kind: "runtime.result" }),
+    };
+    expect(isMarionetteHostApi(api)).toBeTrue();
+    expect(isMarionetteHostApi({ ...api, protocol: "2.0.0" })).toBeFalse();
+    expect(isMarionetteEvent({ protocol: "2.0.0", kind: "runtime.result" })).toBeFalse();
+    expect(
+      isMarionetteEvent({
+        protocol: "1.6.0",
+        kind: "runtime.result",
+        projection: { runId: "run", revision: 1, status: "active" },
+      }),
+    ).toBeFalse();
+
+    fake.pi.events.emit("marionette:ready:v1", { ...api, protocol: "2.0.0" });
+    fake.pi.events.emit("marionette:event:v1", {
+      protocol: "2.0.0",
+      kind: "runtime.result",
+      projection: { runId: "run", revision: 1, status: "active" },
+    });
+    await fake.hooks.get("session_start")![0]({ reason: "startup" }, fake.ctx);
+    const delegated = collectDelegationContext(fake.pi as never, {
+      kind: "subagent",
+      prompt: "unchanged",
+      cwd: "/repo",
+    });
+    expect(delegated).toEqual({ prompt: "unchanged", cwd: "/repo" });
   });
 
   test("routes stateful control flow to Marionette and flat lists to todo fallback", () => {
@@ -242,6 +276,7 @@ describe("Marionette request routing", () => {
     await fake.hooks.get("session_start")![0]({ reason: "startup" }, fake.ctx);
 
     fake.pi.events.emit("marionette:event:v1", {
+      protocol: "1.6.0",
       kind: "runtime.result",
       projection: {
         runId: "run-1",
@@ -258,6 +293,7 @@ describe("Marionette request routing", () => {
     expect(answers[0]).toMatchObject({ answer: "Linux and macOS", human: { id: "operator" } });
 
     fake.pi.events.emit("marionette:event:v1", {
+      protocol: "1.6.0",
       kind: "runtime.result",
       projection: {
         runId: "run-1",

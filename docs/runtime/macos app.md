@@ -37,7 +37,7 @@ The native desktop surface from [[pibarm runtime PRD]] F3, decision D9 in [[piba
 ## Main views
 
 - **Session list** (sidebar): grouped by repo, live state glyphs, review inbox and watchers as top-level items — same IA as the web on purpose.
-- **Transcript**: native rendering of journal events; tool calls as compact disclosure rows (bounded-payload invariant); embedded terminal view (SwiftTerm or similar) only where a child process is genuinely interactive, per the non-goals in [[pibarm runtime PRD]].
+- **Transcript**: native rendering of Pi conversation entries plus live updates; tool calls as compact disclosure rows; embedded terminal view (SwiftTerm or similar) only where a child process is genuinely interactive, per the non-goals in [[pibarm runtime PRD]]. Host operational events drive presence, gates, agents, and other non-transcript state.
 - **Agent grid**: the [[sessions and multiplexing]] renderer done natively — `NSSplitView`-style resizable grid, bounded visible agents per policy, overflow to a separate window when needed, and keyboard focus cycling. Any pane pops out to its own window.
 - **Plan view**: structured plan as a native document — steps, validation, refinement history; approve/refine/execute in the toolbar and menu.
 - **Elicitation**: sheets/popovers per question type; multi-question batches as a paged sheet mirroring the TUI tabs; notes field on every question.
@@ -47,7 +47,7 @@ The native desktop surface from [[pibarm runtime PRD]] F3, decision D9 in [[piba
 ## Implementation notes
 
 - Protocol client as a Swift package (`PibarmKit`): generated ACP standard types plus generated `_pibarm/*` extension types over `Network.framework`/`URLSessionWebSocketTask`. Only the extension schema is owned here; upstream ACP types stay identifiable so Swift and TS cannot drift silently.
-- Journal replay/tail store mirrors the web's design; virtualised transcript lists.
+- Two-cursor replay mirrors the web: Pi entries after a stable entry id, host operational events after a sequence, then both live tails; transcript lists are virtualised.
 - The app lives in a new `apps/macos/` directory (or a sibling repo if signing/CI ergonomics demand it — leaning in-repo until proven painful; issue seed to decide with CI).
 
 ## Distribution

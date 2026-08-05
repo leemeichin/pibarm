@@ -28,7 +28,7 @@ How the shared child-agent runner becomes a runtime service ([[pibarm runtime de
 In the runtime model, the same child primitive moves behind the host:
 
 - A **session** owns a tree of **agents**. The root agent is the interactive session; children are subagents, worktree agents, and watchers' one-shot task runs.
-- Every agent is a host-managed pi driver with its own journal (child journals are linked from the parent's `agent_spawned` events).
+- Every agent is a host-managed Pi driver with its own Pi session JSONL. The host registry and `agent_state` operational events link children to their parent.
 - **Rendering is the client's problem.** The CLI maps visible agents through tmux or Zellij adapters; the web renders a component grid; macOS renders native panes. Same tree, separate renderers.
 
 ## Agent model
@@ -66,11 +66,11 @@ In the runtime model, the same child primitive moves behind the host:
 | ----------------------- | --------------------------------------------------------------------------------------- |
 | `_pibarm/agent/spawn`   | create child; model/worktree/visibility; returns id immediately                         |
 | `_pibarm/agent/list`    | live registry independent of client panes                                               |
-| `_pibarm/agent/capture` | read a bounded tail of the child journal                                                |
+| `_pibarm/agent/capture` | read a bounded tail of the child's Pi entries and live output                           |
 | `_pibarm/agent/join`    | await completion of one/all; standard tool calls use this before returning their result |
 | `_pibarm/agent/kill`    | terminate child; parent unaffected                                                      |
 
-Completion folds results into the parent as `tool_result`-style journal events, matching today's standard delegation tools.
+Completion writes the standard delegation tool result into the parent's Pi session; the operational journal records only the child's state transition.
 
 ## Surface rendering
 
@@ -83,7 +83,7 @@ Completion folds results into the parent as `tool_result`-style journal events, 
 
 - move the existing shared runner behind `_pibarm/agent/spawn`
 - host agent registry + GC
-- child journal linking + capture/join semantics
+- child Pi-session linking + capture/join semantics
 - CLI attached-mode tmux/Zellij adapters
 - web and macOS native agent grids
 

@@ -76,7 +76,7 @@ Most of these remain welded to a terminal. Agent panes now use small tmux/Zellij
 2. **Keyboard-grade everywhere.** The TUI sets the bar: every action reachable without a pointer; a command palette on every surface mirroring the slash commands.
 3. **Safety travels with the session.** Plan-mode restrictions, permission gates, and worktree isolation are runtime-enforced, so no client can accidentally offer a weaker sandbox.
 4. **The forge is a first-class workspace.** Forge state is data in the runtime, not text in a status line.
-5. **Standard core, boring extensions.** ACP JSON-RPC for agent sessions, `_pibarm/*` for runtime-specific capabilities, and event-sourced journals for replay. WebSocket remains a documented custom transport until ACP standardizes remote transport.
+5. **Standard core, boring extensions.** ACP JSON-RPC for agent sessions, `_pibarm/*` for runtime-specific capabilities, Pi session entries for conversation replay, and a narrow host journal for operational replay/audit. WebSocket remains a documented custom transport until ACP standardizes remote transport.
 
 ## Feature requirements
 

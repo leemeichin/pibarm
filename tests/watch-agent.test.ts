@@ -7,9 +7,11 @@ import {
   buildWatcherScript,
   DEFAULT_WATCHER_MAX_AGE_SECONDS,
   defaultWatchCommand,
+  normalizeWatcherFeedback,
   watcherKey,
   watcherMaxIterations,
   watcherPiArgs,
+  watcherPrompt,
   type WatcherScriptOptions,
 } from "../extensions/watch-agent.js";
 
@@ -51,6 +53,22 @@ describe("watcherPiArgs", () => {
         "@/tmp/prompt.md",
       ],
     );
+  });
+});
+
+describe("PR target grounding", () => {
+  test("pins the prompt to the watched PR", () => {
+    expect(watcherPrompt("Monitor it", "Report changes", "gh pr view 115", "115")).toContain(
+      "This watcher targets PR #115. Never mention a different PR number",
+    );
+  });
+
+  test("discards feedback that names a different PR", () => {
+    expect(normalizeWatcherFeedback("PR #116 is healthy", "115")).toBe(
+      "Watcher analysis referenced a different pull request and was discarded. This watcher targets PR #115.",
+    );
+    expect(normalizeWatcherFeedback("PR #115 is healthy", "115")).toBe("PR #115 is healthy");
+    expect(normalizeWatcherFeedback("custom command changed", undefined)).toBe("custom command changed");
   });
 });
 

@@ -7,29 +7,14 @@ import { getPibarmSettings, type AgentPanesSettings } from "./pibarm-settings.js
 import { TmuxAgentPaneAdapter } from "./tmux-agent-pane.js";
 import { clipTail } from "./tool-output.js";
 import { ZellijAgentPaneAdapter } from "./zellij-agent-pane.js";
+import {
+  runHeadlessAgent,
+  type AgentRunKind,
+  type AgentRunOptions,
+  type AgentRunResult,
+} from "./agent-runner-contract.js";
 
-export type AgentRunKind = "subagent" | "worktree";
-
-export interface AgentRunOptions {
-  id: string;
-  prompt: string;
-  kind: AgentRunKind;
-  cwd: string;
-  stateCwd?: string;
-  model?: string;
-  timeoutMs: number;
-  signal?: AbortSignal;
-}
-
-export interface AgentRunResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-  renderer: "headless" | MultiplexerKind;
-  pane?: string;
-  logPath?: string;
-  attachCommand?: string;
-}
+export type { AgentRunKind, AgentRunOptions, AgentRunResult } from "./agent-runner-contract.js";
 
 export interface NormalizedAgentPanesSettings {
   enabled: boolean;
@@ -170,7 +155,7 @@ class ChildAgentRunner {
   async run(options: AgentRunOptions, ctx: ExtensionContext): Promise<AgentRunResult> {
     const policy = normalizeAgentPanesSettings((await getPibarmSettings(ctx)).agentPanes);
     const adapter = await this.selectAdapter(policy, options.kind, ctx);
-    if (!adapter) return this.headless(options);
+    if (!adapter) return runHeadlessAgent(this.pi, options);
     try {
       return await this.pane(options, ctx, adapter);
     } catch (error) {
@@ -179,7 +164,7 @@ class ChildAgentRunner {
           `${adapter.kind} agent panes unavailable; using headless mode: ${(error as Error).message}`,
           "warning",
         );
-      return this.headless(options);
+      return runHeadlessAgent(this.pi, options);
     }
   }
 
@@ -198,23 +183,6 @@ class ChildAgentRunner {
       this.unavailableNoticeShown = true;
       ctx.ui.notify("No compatible tmux or Zellij installation found; agents will run headlessly", "warning");
     }
-  }
-
-  private async headless(options: AgentRunOptions): Promise<AgentRunResult> {
-    const args = ["-p"];
-    if (options.model) args.push("--model", options.model);
-    args.push(options.prompt);
-    const result = await this.pi.exec("pi", args, {
-      cwd: options.cwd,
-      signal: options.signal,
-      timeout: options.timeoutMs,
-    });
-    return {
-      code: result.code ?? 1,
-      stdout: result.stdout ?? "",
-      stderr: result.stderr ?? "",
-      renderer: "headless",
-    };
   }
 
   private async pane(
@@ -357,13 +325,6 @@ class ChildAgentRunner {
   }
 }
 
-const RUNNERS = new WeakMap<object, ChildAgentRunner>();
-
 export function registerChildAgentRunner(pi: ExtensionAPI) {
-  let runner = RUNNERS.get(pi);
-  if (!runner) {
-    runner = new ChildAgentRunner(pi);
-    RUNNERS.set(pi, runner);
-  }
-  return runner;
+  return new ChildAgentRunner(pi);
 }

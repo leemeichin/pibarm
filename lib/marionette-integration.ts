@@ -65,7 +65,14 @@ interface Execution {
 
 interface MarionetteEvent {
   protocol: string;
-  kind: "binding.bound" | "binding.unbound" | "plan.drafted" | "runtime.result" | "integration.error";
+  kind:
+    | "binding.bound"
+    | "binding.unbound"
+    | "plan.drafted"
+    | "plan.amendment-proposed"
+    | "plan.rebound"
+    | "runtime.result"
+    | "integration.error";
   projection?: Projection;
   draft?: Draft;
   error?: { message: string; code: string };
@@ -106,6 +113,123 @@ interface HostApi {
   }): Promise<MarionetteEvent>;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const compatibleProtocol = (value: unknown) => typeof value === "string" && value.startsWith("1.");
+const optionalFunction = (value: unknown) => value === undefined || typeof value === "function";
+const projectionStatuses = new Set<ProjectionStatus>([
+  "active",
+  "awaiting-observation",
+  "awaiting-operator",
+  "awaiting-external",
+  "awaiting-elicitation",
+  "waiting-timeout",
+  "awaiting-human",
+  "stranded",
+  "completed",
+]);
+const eventKinds = new Set<MarionetteEvent["kind"]>([
+  "binding.bound",
+  "binding.unbound",
+  "plan.drafted",
+  "plan.amendment-proposed",
+  "plan.rebound",
+  "runtime.result",
+  "integration.error",
+]);
+
+export function isMarionetteHostApi(value: unknown): value is HostApi {
+  return (
+    isRecord(value) &&
+    compatibleProtocol(value.protocol) &&
+    typeof value.getBinding === "function" &&
+    typeof value.execute === "function" &&
+    optionalFunction(value.getExecution) &&
+    optionalFunction(value.startDraft) &&
+    optionalFunction(value.resolveHumanIdentity) &&
+    optionalFunction(value.humanChoose) &&
+    optionalFunction(value.externalConfirm) &&
+    optionalFunction(value.humanAnswer)
+  );
+}
+
+function isProjection(value: unknown): value is Projection {
+  if (
+    !isRecord(value) ||
+    typeof value.runId !== "string" ||
+    typeof value.revision !== "number" ||
+    !projectionStatuses.has(value.status as ProjectionStatus) ||
+    !Array.isArray(value.choices) ||
+    !Array.isArray(value.observations)
+  )
+    return false;
+  const node = value.node;
+  if (
+    node !== null &&
+    (!isRecord(node) ||
+      typeof node.id !== "string" ||
+      typeof node.title !== "string" ||
+      (node.body !== undefined && typeof node.body !== "string") ||
+      (node.refs !== undefined && !Array.isArray(node.refs)))
+  )
+    return false;
+  if (
+    !value.choices.every(
+      (choice) =>
+        isRecord(choice) &&
+        typeof choice.id === "string" &&
+        typeof choice.label === "string" &&
+        typeof choice.human === "boolean",
+    ) ||
+    !value.observations.every(
+      (observation) =>
+        isRecord(observation) && typeof observation.name === "string" && typeof observation.type === "string",
+    )
+  )
+    return false;
+  if (value.escalation !== null) {
+    if (
+      !isRecord(value.escalation) ||
+      typeof value.escalation.id !== "string" ||
+      !Array.isArray(value.escalation.choices) ||
+      !value.escalation.choices.every(
+        (choice) => isRecord(choice) && typeof choice.id === "string" && typeof choice.label === "string",
+      ) ||
+      !Array.isArray(value.escalation.fallbacks)
+    )
+      return false;
+  }
+  return (
+    value.elicitation === undefined ||
+    value.elicitation === null ||
+    (isRecord(value.elicitation) &&
+      typeof value.elicitation.id === "string" &&
+      typeof value.elicitation.question === "string")
+  );
+}
+
+export function isMarionetteEvent(value: unknown): value is MarionetteEvent {
+  if (!isRecord(value) || !compatibleProtocol(value.protocol) || !eventKinds.has(value.kind as MarionetteEvent["kind"]))
+    return false;
+  if (value.projection !== undefined && !isProjection(value.projection)) return false;
+  if (
+    value.draft !== undefined &&
+    (!isRecord(value.draft) ||
+      typeof value.draft.planFile !== "string" ||
+      typeof value.draft.graphHash !== "string" ||
+      typeof value.draft.warnings !== "number")
+  )
+    return false;
+  return (
+    value.error === undefined ||
+    (isRecord(value.error) && typeof value.error.message === "string" && typeof value.error.code === "string")
+  );
+}
+
+function isHumanIdentityRequest(value: unknown): value is { respond(humanId: string): void } {
+  return isRecord(value) && typeof value.respond === "function";
+}
+
 /**
  * Optional pibarm projection over the standalone Marionette extension.
  *
@@ -123,8 +247,8 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
 
   function discover() {
     pi.events.emit(DISCOVER, {
-      respond(value: HostApi) {
-        api = value;
+      respond(value: unknown) {
+        if (isMarionetteHostApi(value)) api = value;
       },
     });
   }
@@ -336,12 +460,13 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
   }
 
   pi.events.on(READY, (value) => {
-    api = value as HostApi;
+    if (isMarionetteHostApi(value)) api = value;
   });
-  pi.events.on(EVENTS, (value) => handleEvent(value as MarionetteEvent));
+  pi.events.on(EVENTS, (value) => {
+    if (isMarionetteEvent(value)) handleEvent(value);
+  });
   pi.events.on(HUMAN_IDENTITY, (value) => {
-    const request = value as { respond(humanId: string): void };
-    if (humanIdentity) request.respond(humanIdentity);
+    if (humanIdentity && isHumanIdentityRequest(value)) value.respond(humanIdentity);
   });
   pi.events.on(PIBARM_DELEGATION_CONTEXT_CHANNEL, (value) => {
     if (!isDelegationContextRequest(value) || !projection?.node || !api?.getBinding()) return;

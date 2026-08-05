@@ -55,6 +55,4 @@ There are no direct imports from one `extensions/*.ts` module into another. Shar
 
 ## Remaining sweep
 
-- Validate standalone Marionette discovery/event payloads before the adapter acts on them.
 - Add isolated-extension lifecycle smoke tests for process/timer/UI owners.
-- Remove obsolete task-widget compatibility mutators once downstream users are confirmed absent.

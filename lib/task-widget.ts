@@ -44,54 +44,6 @@ export function getTodos() {
   return getTasks("todo").map((task) => ({ text: task.label, done: task.status === "done" }));
 }
 
-// Compatibility helpers for extensions outside pibarm's event path.
-export function setTodos(items: string[]) {
-  for (const task of getTasks("todo")) tasks.delete(task.id);
-  items.forEach((label, index) =>
-    tasks.set(`todo:${index + 1}`, { id: `todo:${index + 1}`, kind: "todo", label, status: "pending" }),
-  );
-}
-export function restoreTodos(items: TodoItem[]) {
-  setTodos(items.map((item) => item.text));
-  items.forEach((item, index) => {
-    if (item.done)
-      tasks.set(`todo:${index + 1}`, { id: `todo:${index + 1}`, kind: "todo", label: item.text, status: "done" });
-  });
-}
-export function addTodos(items: string[]) {
-  const start = getTasks("todo").length;
-  items.forEach((label, index) =>
-    tasks.set(`todo:${start + index + 1}`, { id: `todo:${start + index + 1}`, kind: "todo", label, status: "pending" }),
-  );
-}
-export function markTodoDone(index: number) {
-  const task = getTasks("todo")[index - 1];
-  if (task) tasks.set(task.id, { ...task, status: "done" });
-}
-export function clearTodos() {
-  for (const task of getTasks("todo")) tasks.delete(task.id);
-}
-export function todoLines() {
-  return getTodos().map((todo, index) => `${todo.done ? "✓" : "○"} ${index + 1}. ${todo.text}`);
-}
-export function todoSummary() {
-  const todos = getTodos();
-  return `todo ${todos.filter((todo) => todo.done).length}/${todos.length}`;
-}
-export function upsertAgentTask(task: AgentTask) {
-  tasks.set(task.id, { ...task, kind: "agent" });
-}
-export function finishAgentTask(id: string, status: Exclude<AgentTaskStatus, "running">, detail?: string) {
-  const current = tasks.get(id);
-  if (current) tasks.set(id, { ...current, status, detail: detail ?? current.detail });
-}
-export function removeAgentTask(id: string) {
-  tasks.delete(id);
-}
-export function clearAgentTasks() {
-  for (const [id, task] of tasks) if (task.kind !== "todo") tasks.delete(id);
-}
-
 export function taskSummaryLines() {
   const rows = getTasks();
   return rows.map(

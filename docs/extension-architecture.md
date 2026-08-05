@@ -53,6 +53,6 @@ There are no direct imports from one `extensions/*.ts` module into another. Shar
 5. Test the producer with no consumer and the consumer with malformed/unknown payloads.
 6. Do not add a service container or convert ordinary helper calls into events.
 
-## Remaining sweep
+## Verification
 
-- Add isolated-extension lifecycle smoke tests for process/timer/UI owners.
+Focused tests cover every optional extension loading without peers, absent consumers, invalid versions and payloads, Pi listener failure isolation, independent GitHub-stack and forge/SourceHut registration, todo state without task UI, child-runner fallback and ownership, watcher loop completion/cancellation/timer cleanup, agent-pane process shutdown, task/sidebar projection cleanup, workflow timeout/intervention cleanup, code-intelligence daemon shutdown, usage-limit and Obsidian timer cleanup, and footer removal.

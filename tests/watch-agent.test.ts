@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
+import watchAgentExtension, {
   buildWatcherScript,
   DEFAULT_WATCHER_MAX_AGE_SECONDS,
   defaultWatchCommand,
@@ -69,6 +69,45 @@ describe("PR target grounding", () => {
     );
     expect(normalizeWatcherFeedback("PR #115 is healthy", "115")).toBe("PR #115 is healthy");
     expect(normalizeWatcherFeedback("custom command changed", undefined)).toBe("custom command changed");
+  });
+});
+
+describe("watcher extension lifecycle", () => {
+  test("owns one polling timer and clears it across replacement and shutdown", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pibarm-watch-lifecycle-"));
+    const hooks = new Map<string, any>();
+    const intervals: Array<{ unref(): void }> = [];
+    const cleared: unknown[] = [];
+    const originalSetInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    (globalThis as any).setInterval = () => {
+      const handle = { unref() {} };
+      intervals.push(handle);
+      return handle;
+    };
+    (globalThis as any).clearInterval = (handle: unknown) => void cleared.push(handle);
+    try {
+      watchAgentExtension({
+        events: { on() {} },
+        registerCommand() {},
+        registerTool() {},
+        on(name: string, handler: any) {
+          hooks.set(name, handler);
+        },
+        exec: async () => ({ code: 0, stdout: root, stderr: "" }),
+      } as never);
+      const ctx = { cwd: root };
+
+      await hooks.get("session_start")({}, ctx);
+      await hooks.get("session_start")({}, ctx);
+      await hooks.get("session_shutdown")();
+
+      expect(intervals).toHaveLength(2);
+      expect(cleared).toEqual(intervals);
+    } finally {
+      globalThis.setInterval = originalSetInterval;
+      globalThis.clearInterval = originalClearInterval;
+    }
   });
 });
 

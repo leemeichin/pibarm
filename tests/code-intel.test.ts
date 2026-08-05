@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, symlink, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import codeIntel, {
@@ -79,6 +79,7 @@ describe("code intelligence", () => {
     let tool: any;
     const commands: string[] = [];
     codeIntel({
+      on() {},
       registerTool(value: any) {
         tool = value;
       },
@@ -107,10 +108,93 @@ describe("code intelligence", () => {
     }
   });
 
+  test("does not repeat a failed runtime acquisition in the same session", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pibarm-code-intel-runner-"));
+    await writeFile(join(root, "a.ts"), "export const value = 1;\n");
+    let tool: any;
+    const commands: string[] = [];
+    codeIntel({
+      on() {},
+      registerTool(value: any) {
+        tool = value;
+      },
+      async exec(command: string) {
+        commands.push(command);
+        return { code: 127, stdout: "", stderr: "missing", killed: false };
+      },
+    } as never);
+
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+    try {
+      const ctx = { cwd: root, isProjectTrusted: () => true };
+      const first = await tool.execute("first", { operation: "symbols", path: "a.ts" }, undefined, undefined, ctx);
+      const second = await tool.execute("second", { operation: "symbols", path: "a.ts" }, undefined, undefined, ctx);
+      expect(first.details.available).toBe(false);
+      expect(second.details.available).toBe(false);
+      expect(commands).toEqual(["uvx", "uv", "env"]);
+    } finally {
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
+  });
+
+  test("keeps Serena warm for the session and stops its scoped daemon on shutdown", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pibarm-code-intel-daemon-"));
+    await writeFile(join(root, "a.ts"), "export const value = 1;\n");
+    let tool: any;
+    let shutdown: (() => Promise<void>) | undefined;
+    let configPath = "";
+    const commands: Array<{ command: string; args: string[] }> = [];
+    codeIntel({
+      on(event: string, handler: () => Promise<void>) {
+        if (event === "session_shutdown") shutdown = handler;
+      },
+      registerTool(value: any) {
+        tool = value;
+      },
+      async exec(command: string, args: string[]) {
+        commands.push({ command, args });
+        if (command === "uvx") return { code: 0, stdout: "uv 0.11.30", stderr: "", killed: false };
+        if (command === "mise") return { code: 1, stdout: "", stderr: "missing", killed: false };
+        if (command === "mcporter" && args.includes("call")) {
+          configPath = args[1]!;
+          return { code: 0, stdout: '{"result":"semantic result"}', stderr: "", killed: false };
+        }
+        return { code: 0, stdout: "", stderr: "", killed: false };
+      },
+    } as never);
+
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    const canonicalRoot = await realpath(root);
+    process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+    try {
+      const result = await tool.execute("call", { operation: "symbols", path: "a.ts" }, undefined, undefined, {
+        cwd: root,
+        isProjectTrusted: () => true,
+      });
+      expect(result.details.available).toBe(true);
+      const config = JSON.parse(await readFile(configPath, "utf8"));
+      expect(config.mcpServers.serena.lifecycle).toEqual({ mode: "keep-alive", idleTimeoutMs: 300_000 });
+      expect(config.daemonIdleTimeoutMs).toBe(300_000);
+
+      await shutdown?.();
+      expect(commands).toContainEqual({
+        command: "mcporter",
+        args: ["--config", configPath, "--root", canonicalRoot, "daemon", "stop"],
+      });
+      await expect(access(configPath)).rejects.toThrow();
+    } finally {
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
+  });
+
   test("refuses untrusted projects before executing a process", async () => {
     let tool: any;
     let executions = 0;
     codeIntel({
+      on() {},
       registerTool(value: any) {
         tool = value;
       },

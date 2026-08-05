@@ -17,6 +17,7 @@ function fakeRuntime(
   const hooks = new Map<string, any[]>();
   const bus = new Map<string, Set<(value: unknown) => void>>();
   const sent: string[] = [];
+  const widgets: Array<{ name: string; value: unknown }> = [];
   let active = ["read", "bash", "edit", "write", "question", "todo_list", "marionette_walk", "marionette_draft"];
   const pi = {
     events: {
@@ -55,14 +56,16 @@ function fakeRuntime(
     ui: {
       setStatus() {},
       notify() {},
-      setWidget() {},
+      setWidget(name: string, value: unknown) {
+        widgets.push({ name, value });
+      },
       editor: options.editor ?? (async () => undefined),
       input: options.input ?? (async () => undefined),
       select: options.select ?? (async () => undefined),
     },
   };
   marionetteIntegration(pi as never);
-  return { pi, ctx, commands, hooks, sent, active: () => active };
+  return { pi, ctx, commands, hooks, sent, widgets, active: () => active };
 }
 
 describe("Marionette request routing", () => {
@@ -105,6 +108,51 @@ describe("Marionette request routing", () => {
       cwd: "/repo",
     });
     expect(delegated).toEqual({ prompt: "unchanged", cwd: "/repo" });
+  });
+
+  test("clears timeout and intervention UI ownership on shutdown", async () => {
+    const fake = fakeRuntime();
+    const timers: Array<{ unref(): void }> = [];
+    const cleared: unknown[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    (globalThis as any).setTimeout = () => {
+      const timer = { unref() {} };
+      timers.push(timer);
+      return timer;
+    };
+    (globalThis as any).clearTimeout = (timer: unknown) => void cleared.push(timer);
+    try {
+      fake.pi.events.emit("marionette:ready:v1", {
+        protocol: "1.6.0",
+        getBinding: () => ({ planFile: "/repo/plan.mar", runId: "run-1" }),
+        execute: async () => ({ protocol: "1.6.0", kind: "runtime.result" }),
+      });
+      await fake.hooks.get("session_start")![0]({ reason: "startup" }, fake.ctx);
+      fake.pi.events.emit("marionette:event:v1", {
+        protocol: "1.6.0",
+        kind: "runtime.result",
+        projection: {
+          runId: "run-1",
+          revision: 2,
+          status: "waiting-timeout",
+          node: { id: "wait", title: "Wait" },
+          choices: [
+            { id: "wait#0", label: "Timeout", human: false, dueAt: new Date(Date.now() + 60_000).toISOString() },
+          ],
+          observations: [],
+          escalation: null,
+        },
+      });
+      await fake.hooks.get("session_shutdown")![0]();
+
+      expect(timers).toHaveLength(1);
+      expect(cleared).toEqual(timers);
+      expect(fake.widgets.at(-1)).toEqual({ name: "marionette-escalation", value: undefined });
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+    }
   });
 
   test("routes stateful control flow to Marionette and flat lists to todo fallback", () => {

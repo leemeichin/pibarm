@@ -276,6 +276,7 @@ function renderSegments(parts: StatusPart[], theme: ExtensionContext["ui"]["them
 }
 
 export default function repoStatusExtension(pi: ExtensionAPI) {
+  let ctx: ExtensionContext | undefined;
   let rightStatus = "";
   let rightStatusParts: StatusPart[] = [];
   let requestRender = () => {};
@@ -370,13 +371,23 @@ export default function repoStatusExtension(pi: ExtensionAPI) {
       });
   }
 
-  pi.on("session_start", (_event, ctx) => {
-    installFooter(ctx);
-    backgroundRefresh(ctx);
+  pi.on("session_start", (_event, current) => {
+    ctx = current;
+    installFooter(current);
+    backgroundRefresh(current);
   });
   pi.on("turn_end", (_event, ctx) => {
     backgroundRefresh(ctx);
   });
   pi.on("model_select", () => requestRender());
   pi.on("thinking_level_select", () => requestRender());
+  pi.on("session_shutdown", () => {
+    ctx?.ui.setFooter(undefined);
+    ctx = undefined;
+    rightStatus = "";
+    rightStatusParts = [];
+    requestRender = () => {};
+    ghCache.clear();
+    jiraCache.clear();
+  });
 }

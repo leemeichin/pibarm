@@ -1,5 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import { firstJiraTicket, stackLabel } from "../extensions/repo-status.js";
+import repoStatusExtension, { firstJiraTicket, stackLabel } from "../extensions/repo-status.js";
+
+describe("repo status lifecycle", () => {
+  test("removes its footer on session shutdown", () => {
+    const hooks = new Map<string, any>();
+    const footers: unknown[] = [];
+    repoStatusExtension({
+      registerTool() {},
+      registerCommand() {},
+      on(name: string, handler: any) {
+        hooks.set(name, handler);
+      },
+      exec: async () => ({ code: 1, stdout: "", stderr: "unavailable" }),
+    } as never);
+    const ctx = { ui: { setFooter: (value: unknown) => void footers.push(value) } };
+
+    hooks.get("session_start")({}, ctx);
+    hooks.get("session_shutdown")();
+
+    expect(typeof footers[0]).toBe("function");
+    expect(footers.at(-1)).toBeUndefined();
+  });
+});
 
 describe("stackLabel", () => {
   test("shows a layered Nerd Font icon and the PR position", () => {

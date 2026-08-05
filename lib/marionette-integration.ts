@@ -536,6 +536,7 @@ export default function marionetteIntegration(pi: ExtensionAPI) {
   pi.on("session_shutdown", () => {
     if (timeout) clearTimeout(timeout);
     timeout = undefined;
+    ctx?.ui.setWidget("marionette-escalation", undefined);
     ctx = undefined;
     projection = undefined;
     openInterventionId = "";

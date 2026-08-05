@@ -9,41 +9,43 @@ Use this skill for complex work that benefits from explicit roles. If a named or
 
 ## Roles
 
-- Planner: read-only except for `marionette_draft`; authors a compiler-checked workflow and avoids project changes.
+- Planner: read-only except for the validated draft tool; authors a compiler-checked workflow and avoids project changes.
 - Elicitor: asks at most one round of questions that materially changes the workflow graph.
-- Executor: follows the bound `marionette_walk` projection in an isolated git worktree, runs checks, and records one evidence-based transition per phase.
+- Executor: follows the current `work_packet` task in an isolated git worktree, runs checks, and returns one named outcome with evidence.
 - Subagent: isolated research, verification, comparison, or implementation via `run_subagent`, `run_subagents`, or `run_worktree_agent`.
-- Todo tracker: use `todo_list` only for flat independent multi-task prompts. Stateful workflows, branches, loops, gates, long-running work, and delegated coordination use Marionette.
+- Todo tracker: use `todo_list` only for flat independent multi-task prompts. Stateful workflows, branches, loops, gates, long-running work, and delegated coordination use the host-managed workflow.
 - Watcher: use `watch_agent` when the user wants a sibling task to monitor a PR, review comments, checks, or external state while the parent Pi session continues. Watcher changes wake the parent model automatically. Start one without asking after opening or updating any draft/non-draft PR. Prefer Claude Code-style `goal` + `loop` fields; `task` remains accepted for simple cases.
-- Agent panes: standard subagent/worktree tools render in tmux or Zellij automatically when configured and available; no separate delegation API is needed.
+- Agent sidebar: active subagent/worktree tools appear vertically inside Pi; toggle it with `Ctrl+Shift+A` or `/agent-sidebar`. Optional tmux/Zellij panes remain available when configured.
 
 ## Commands
 
 - `/preset` lists presets from `.pi/agent-presets.json`.
 - `/preset planner` switches to the planner model/tools.
 - `/preset executor` switches to the executor model/tools.
-- `/plan <task>` forces Marionette draft mode; `/simple <request>` bypasses automatic routing once.
+- `/plan <task>` forces validated draft mode; `/simple <request>` bypasses automatic routing once.
 - `/approve-plan [active|worktree <name>]` approves a validated draft and defaults to a worktree.
 - `/refine-plan <feedback>` rewrites and revalidates the pending draft.
-- `/marionette-show` shows the phase, frontier, progress, and recent runtime events.
-- `/marionette-decide` records a trusted human choice at an `@human` checkpoint.
-- `/agents`, `/agents-attach`, and `/agents-kill` inspect, focus, or stop managed agent panes.
+- `/marionette-show` is a compatibility/debug view of managed progress.
+- Human choices and text requests open automatically in native Pi dialogs.
+- `/agent-sidebar` toggles the in-Pi active-agent list.
+- `/agents`, `/agents-attach`, and `/agents-kill` inspect, focus, or stop optional managed agent panes.
 
 ## Delegation Guidance
 
-Use `run_worktree_agent` when the subtask may modify files or should not affect the active checkout. Use `run_subagent` for one self-contained read-only subtask. Use `run_subagents` when comparing or delegating several read-only subtasks, especially across models. `pibarm.agentPanes` decides whether those same tools render in tmux, Zellij, or run headlessly; watchers remain background task pills. Examples:
+Use `run_worktree_agent` when the subtask may modify files or should not affect the active checkout. Use `run_subagent` for one self-contained read-only subtask. Use `run_subagents` when comparing or delegating several read-only subtasks, especially across models. Delegated agents run headlessly and appear in Pi's sidebar by default; `pibarm.agentPanes.enabled` opts into tmux or Zellij. Watchers remain background task pills. Examples:
 
 - inspect unfamiliar docs and summarize them
 - compare alternatives across models
 - run planner/reviewer/verifier subagents in parallel
 - produce a focused checklist
 
-Subagent and watcher prompts must include all necessary context. When a Marionette run is bound, pibarm appends only the current phase packet and execution root. Children return evidence and must not bind or advance the run. Subagents default to the current active model unless a `model` is set explicitly; simple-scope tasks may be downgraded to a lighter authenticated model by the parent-side heuristic. For PR follow-up, prefer `watch_agent` with a PR number/URL, a concise `goal`, and a `loop` that states when it may comment or push changes.
+Subagent and watcher prompts must include all necessary context. When managed work is bound, pibarm appends only the current task, named outcomes, and execution root. Children return evidence and must not bind or advance managed state. Subagents default to the current active model unless a `model` is set explicitly; simple-scope tasks may be downgraded to a lighter authenticated model by the parent-side heuristic. For PR follow-up, prefer `watch_agent` with a PR number/URL, a concise `goal`, and a `loop` that states when it may comment or push changes.
 
-For pane rendering:
+For agent rendering:
 
 - use worktrees for separate branch work and the current checkout for same-branch distributed work
 - standard delegation tools wait for completion and return captured logs exactly as in headless mode
-- the active tmux or Zellij session is preferred; outside one, pibarm creates a detached session with an attach command
+- the in-Pi sidebar lists active agents vertically and removes completed agents automatically
+- external panes are opt-in with `pibarm.agentPanes.enabled`; the active tmux or Zellij session is then preferred
 - `pibarm.agentPanes.multiplexer` can force tmux or Zellij when auto-detection is not desired
-- use `/agents-kill all` for forced cleanup; never kill a parent multiplexer session
+- use `/agents-kill all` for forced pane cleanup; never kill a parent multiplexer session

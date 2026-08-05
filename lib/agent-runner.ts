@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -43,7 +43,7 @@ export function normalizeAgentPanesSettings(settings: AgentPanesSettings = {}): 
     ? settings.include.filter((kind): kind is AgentRunKind => kind === "subagent" || kind === "worktree")
     : ["subagent", "worktree"];
   return {
-    enabled: settings.enabled !== false,
+    enabled: settings.enabled === true,
     include: [...new Set(include)],
     multiplexer: settings.multiplexer === "tmux" || settings.multiplexer === "zellij" ? settings.multiplexer : "auto",
     outsideMultiplexer: settings.outsideMultiplexer === "headless" ? "headless" : "detached",
@@ -70,6 +70,20 @@ function sleep(ms: number) {
 
 function scriptPath(name: string) {
   return fileURLToPath(new URL(`../scripts/${name}`, import.meta.url));
+}
+
+const AGENT_ARTIFACT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export async function pruneAgentArtifacts(dir: string, now = Date.now()) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  await Promise.all(
+    entries
+      .filter((entry) => entry.isFile() && /\.(?:log|status)$/.test(entry.name))
+      .map(async (entry) => {
+        const path = join(dir, entry.name);
+        if (now - (await stat(path)).mtimeMs >= AGENT_ARTIFACT_RETENTION_MS) await rm(path, { force: true });
+      }),
+  );
 }
 
 export function buildAgentPaneCommand(options: AgentRunOptions, logPath: string, statusPath: string) {
@@ -142,6 +156,10 @@ class ChildAgentRunner {
     pi.registerCommand("agents-kill", {
       description: "Kill managed agents: /agents-kill [name|all]",
       handler: async (args, ctx) => this.kill(args.trim() || "all", ctx),
+    });
+    pi.on("session_start", async (_event, ctx) => {
+      const root = await this.gitRoot(ctx.cwd);
+      await pruneAgentArtifacts(join(root, CONFIG_DIR_NAME, "agents"));
     });
     pi.on("session_shutdown", async () => {
       await this.killRunning();
@@ -231,6 +249,7 @@ class ChildAgentRunner {
     const exitCode = code ?? 143;
     record.code = exitCode;
     record.state = exitCode === 0 ? "done" : "failed";
+    this.pruneRecords();
     const stdout = await readLog(logPath);
     if (!stopped) await adapter.close(pane);
     return {
@@ -323,6 +342,13 @@ class ChildAgentRunner {
     if (this.records.has(id)) return this.records.get(id);
     const matches = [...this.records.values()].filter((record) => record.id.startsWith(`${id}-`));
     return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  private pruneRecords() {
+    for (const [id, record] of this.records) {
+      if (this.records.size <= 20) return;
+      if (record.state !== "running") this.records.delete(id);
+    }
   }
 
   private async killRunning() {

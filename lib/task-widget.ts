@@ -119,28 +119,47 @@ export function updateTaskWidget(ctx: ExtensionContext) {
   ]
     .filter(Boolean)
     .join(" · ");
-  ctx.ui.setStatus("pibarm-tasks", status);
-  const agents = rows
-    .filter((task) => task.kind !== "todo")
-    .map((task) => ({
-      id: task.id,
-      label: task.label,
-      status: task.status,
-      session: task.session,
-      detail: task.detail,
-    }));
-  if (ctx.mode === "tui") {
+  ctx.ui.setStatus("pibarm-tasks", status || undefined);
+  if (!todos.length) {
+    ctx.ui.setWidget("pibarm-tasks", undefined);
+  } else if (ctx.mode === "tui") {
     ctx.ui.setWidget(
       "pibarm-tasks",
       (_tui, theme) => ({
-        render: (width: number) => renderTaskPills(todos, agents, width, theme),
+        render: (width: number) => renderTaskPills(todos, [], width, theme),
         invalidate: () => {},
       }),
       { placement: "belowEditor" },
     );
   } else {
-    ctx.ui.setWidget("pibarm-tasks", renderTaskPills(todos, agents, 80), { placement: "belowEditor" });
+    ctx.ui.setWidget("pibarm-tasks", renderTaskPills(todos, [], 80), { placement: "belowEditor" });
   }
+}
+
+export function renderAgentSidebar(rows: PibarmTask[], width: number, theme: PillTheme = PLAIN_THEME) {
+  const agents = rows.filter(
+    (task) =>
+      (task.kind === "agent" || task.kind === "worktree") && (task.status === "running" || task.status === "waiting"),
+  );
+  if (width < 3) return ["─".repeat(Math.max(0, width))];
+  const innerWidth = width - 2;
+  const border = (text: string) => theme.fg("border", text);
+  const line = (text: string) => `${border("│")}${truncateToWidth(` ${text}`, innerWidth, "", true)}${border("│")}`;
+  const title = truncateToWidth(` agents ${agents.length} `, innerWidth, "");
+  const lines = [
+    `${border("╭")}${theme.fg("accent", title)}${border(`${"─".repeat(innerWidth - visibleWidth(title))}╮`)}`,
+  ];
+  for (const task of agents) {
+    const meta = [task.session, task.detail].filter(Boolean).join(" · ");
+    lines.push(
+      line(
+        `${theme.fg(STATUS_TONE[task.status], statusIcon(task.status))} ${agentLabel(task.label, theme)}${meta ? ` ${theme.fg("muted", `· ${meta}`)}` : ""}`,
+      ),
+    );
+  }
+  if (!agents.length) lines.push(line(theme.fg("muted", "No active agents")));
+  lines.push(line(theme.fg("dim", "Ctrl+Shift+A hide")), border(`╰${"─".repeat(innerWidth)}╯`));
+  return lines;
 }
 
 export function renderTaskPills(

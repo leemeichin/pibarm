@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { firstJiraTicket } from "../extensions/repo-status.js";
+import { firstJiraTicket, stackLabel } from "../extensions/repo-status.js";
+
+describe("stackLabel", () => {
+  test("shows a layered Nerd Font icon and the PR position", () => {
+    expect(stackLabel({ position: 2, size: 4 })).toBe("󰽘 2/4");
+    expect(stackLabel({ position: 0, size: 4 })).toBeUndefined();
+  });
+});
 
 describe("firstJiraTicket", () => {
   test("finds real Jira keys in branch names and commit text", () => {

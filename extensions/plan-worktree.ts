@@ -660,15 +660,58 @@ async function gitRoot(pi: ExtensionAPI, cwd = process.cwd()): Promise<string> {
   return root;
 }
 
-export async function createWorktree(pi: ExtensionAPI, cwd: string, name: string, baseRef = "HEAD") {
+async function initializeStack(pi: ExtensionAPI, path: string, branch: string, trunk: string | undefined) {
+  if (!trunk) return { stacked: false, stackError: "Stacked PRs require a branch base." };
+
+  try {
+    const available = await pi.exec("gh", ["stack", "--help"], { cwd: path, timeout: 30000 });
+    if (available.code !== 0) {
+      const installed = await pi.exec("gh", ["extension", "install", "github/gh-stack"], {
+        cwd: path,
+        timeout: 60000,
+      });
+      if (installed.code !== 0) {
+        return {
+          stacked: false,
+          stackError:
+            installed.stderr || installed.stdout || "Could not install the official github/gh-stack extension.",
+        };
+      }
+    }
+
+    const existing = await pi.exec("gh", ["stack", "view", "--json"], { cwd: path, timeout: 30000 });
+    if (existing.code === 0) return { stacked: true };
+    const initialized = await pi.exec("gh", ["stack", "init", "--base", trunk, branch], {
+      cwd: path,
+      timeout: 30000,
+    });
+    return initialized.code === 0
+      ? { stacked: true }
+      : {
+          stacked: false,
+          stackError: initialized.stderr || initialized.stdout || "Could not initialize the worktree as a stack.",
+        };
+  } catch (error) {
+    return { stacked: false, stackError: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function createWorktree(pi: ExtensionAPI, cwd: string, name: string, baseRef = "HEAD", stacked = false) {
   const root = await gitRoot(pi, cwd);
+  const base = stacked
+    ? await pi.exec("git", ["-C", root, "rev-parse", "--abbrev-ref", baseRef], { timeout: 10000 })
+    : undefined;
+  const trunk = base?.code === 0 && base.stdout.trim() !== "HEAD" ? base.stdout.trim() : undefined;
 
   const slug = slugify(name);
   const path = join(root, CONFIG_DIR_NAME, "wt", slug);
   const branch = `pibarm/${slug}`;
   await mkdir(join(root, CONFIG_DIR_NAME, "wt"), { recursive: true });
   const result = await pi.exec("git", ["-C", root, "worktree", "add", "-b", branch, path, baseRef], { timeout: 30000 });
-  if (result.code === 0) return { root, path, branch, reused: false, stdout: result.stdout, stderr: result.stderr };
+  if (result.code === 0) {
+    const stack = stacked ? await initializeStack(pi, path, branch, trunk) : { stacked: false };
+    return { root, path, branch, reused: false, stdout: result.stdout, stderr: result.stderr, ...stack };
+  }
   if (!/already exists|is already checked out/i.test(result.stderr ?? "")) {
     throw new Error(result.stderr || result.stdout || "git worktree add failed");
   }
@@ -676,7 +719,8 @@ export async function createWorktree(pi: ExtensionAPI, cwd: string, name: string
   // worktree, so verify the path is actually registered before claiming reuse.
   const list = await pi.exec("git", ["-C", root, "worktree", "list", "--porcelain"], { timeout: 10000 });
   if (list.stdout.split("\n").includes(`worktree ${path}`)) {
-    return { root, path, branch, reused: true, stdout: result.stdout, stderr: result.stderr };
+    const stack = stacked ? await initializeStack(pi, path, branch, trunk) : { stacked: false };
+    return { root, path, branch, reused: true, stdout: result.stdout, stderr: result.stderr, ...stack };
   }
   const reattach = await pi.exec("git", ["-C", root, "worktree", "add", path, branch], { timeout: 30000 });
   if (reattach.code !== 0) {
@@ -686,7 +730,8 @@ export async function createWorktree(pi: ExtensionAPI, cwd: string, name: string
         `Branch ${branch} exists but its worktree is gone and could not be recreated. Remove the branch or run 'git worktree prune' and retry.`,
     );
   }
-  return { root, path, branch, reused: true, stdout: reattach.stdout, stderr: reattach.stderr };
+  const stack = stacked ? await initializeStack(pi, path, branch, trunk) : { stacked: false };
+  return { root, path, branch, reused: true, stdout: reattach.stdout, stderr: reattach.stderr, ...stack };
 }
 
 async function listWorktrees(pi: ExtensionAPI) {
@@ -736,6 +781,18 @@ async function summarizeWorktree(pi: ExtensionAPI, path: string, statOnly = fals
 
 export default function planWorktree(pi: ExtensionAPI) {
   const runner = registerChildAgentRunner(pi);
+  let stackedWorktrees: boolean | undefined;
+
+  async function useStackedWorktrees(ctx: ExtensionContext) {
+    if (stackedWorktrees !== undefined) return stackedWorktrees;
+    const remote = await pi.exec("git", ["-C", ctx.cwd, "remote", "get-url", "origin"], { timeout: 10000 });
+    if (remote.code !== 0 || !/github\.com[:/]/i.test(remote.stdout) || !ctx.hasUI) return (stackedWorktrees = false);
+    stackedWorktrees = await ctx.ui.confirm(
+      "Enable GitHub stacked PRs?",
+      "Use GitHub's public-preview gh-stack flow for worktrees in this session? If needed, this installs the official github/gh-stack CLI extension. Choose No for normal git worktrees.",
+    );
+    return stackedWorktrees;
+  }
 
   pi.registerCommand("worktrees", {
     description: "List git worktrees for this repository",
@@ -867,12 +924,23 @@ export default function planWorktree(pi: ExtensionAPI) {
     description: "Create an isolated git worktree for safe execution without modifying the active checkout.",
     parameters: WORKTREE_PARAMS,
     async execute(_id, params, _signal, _update, ctx) {
-      const wt = await createWorktree(pi, ctx.cwd, params.name, params.baseRef ?? "HEAD");
+      const wt = await createWorktree(
+        pi,
+        ctx.cwd,
+        params.name,
+        params.baseRef ?? "HEAD",
+        await useStackedWorktrees(ctx),
+      );
+      const stack = wt.stacked
+        ? "\nStacked PRs: enabled"
+        : wt.stackError
+          ? `\nStacked PRs unavailable; using a normal worktree: ${wt.stackError}`
+          : "\nStacked PRs: disabled";
       return {
         content: [
           {
             type: "text",
-            text: `Worktree ready: ${wt.path}\nBranch: ${wt.branch}${wt.reused ? "\n(reused existing worktree/branch)" : ""}`,
+            text: `Worktree ready: ${wt.path}\nBranch: ${wt.branch}${wt.reused ? "\n(reused existing worktree/branch)" : ""}${stack}`,
           },
         ],
         details: wt,
@@ -933,8 +1001,21 @@ export default function planWorktree(pi: ExtensionAPI) {
       "Create an isolated git worktree and run a pi subagent inside it using the configured multiplexer/headless renderer.",
     parameters: WORKTREE_AGENT_PARAMS,
     async execute(_id, params, signal, _update, ctx) {
-      const wt = await createWorktree(pi, ctx.cwd, params.name, params.baseRef ?? "HEAD");
-      const delegated = collectDelegationContext(pi, { kind: "worktree", prompt: params.task, cwd: wt.path });
+      const wt = await createWorktree(
+        pi,
+        ctx.cwd,
+        params.name,
+        params.baseRef ?? "HEAD",
+        await useStackedWorktrees(ctx),
+      );
+      const stackInstructions = wt.stacked
+        ? "This worktree is initialized for GitHub stacked PRs. Use gh stack add for additional review layers and gh stack submit instead of gh pr create."
+        : "";
+      const delegated = collectDelegationContext(pi, {
+        kind: "worktree",
+        prompt: [params.task, stackInstructions].filter(Boolean).join("\n\n"),
+        cwd: wt.path,
+      });
       const modelSelection = selectAgentModelRef(ctx, params.model, delegated.prompt);
       const taskId = `worktree-agent:${params.name}`;
       emitTaskEvent(pi, {

@@ -6,8 +6,9 @@ export const PIBARM_TOOL_GROUPS = [
   },
   {
     name: "forge",
-    description: "GitHub or SourceHut pull requests, patches, reviews, checks, CI builds, issues, and tickets",
-    tools: ["forge_status", "forge_prs", "forge_pr_status", "forge_ci_status", "forge_tickets"],
+    description:
+      "GitHub or SourceHut pull requests, stacked PRs, patches, reviews, checks, CI builds, issues, and tickets",
+    tools: ["forge_status", "forge_prs", "forge_pr_status", "github_stack_status", "forge_ci_status", "forge_tickets"],
   },
   {
     name: "mcp",

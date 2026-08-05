@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildAgentPaneCommand,
   multiplexerCandidates,
   normalizeAgentPanesSettings,
+  pruneAgentArtifacts,
   registerChildAgentRunner,
 } from "../lib/agent-runner.js";
 
@@ -26,9 +27,9 @@ afterEach(() => {
 });
 
 describe("automatic agent panes", () => {
-  test("defaults delegation to an available detached multiplexer", () => {
+  test("defaults delegation to the in-agent sidebar without a multiplexer", () => {
     expect(normalizeAgentPanesSettings()).toEqual({
-      enabled: true,
+      enabled: false,
       include: ["subagent", "worktree"],
       multiplexer: "auto",
       outsideMultiplexer: "detached",
@@ -57,6 +58,23 @@ describe("automatic agent panes", () => {
     expect(multiplexerCandidates(policy, { TMUX: "/tmp/tmux", TMUX_PANE: "%1" })).toEqual(["tmux"]);
     expect(multiplexerCandidates(policy, {})).toEqual(["tmux", "zellij"]);
     expect(multiplexerCandidates({ ...policy, multiplexer: "zellij" }, {})).toEqual(["zellij"]);
+  });
+
+  test("prunes only stale managed agent artifacts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pibarm-agent-artifacts-"));
+    const oldLog = join(dir, "old.log");
+    const recentStatus = join(dir, "recent.status");
+    const unrelated = join(dir, "keep.txt");
+    await Promise.all([writeFile(oldLog, "old"), writeFile(recentStatus, "recent"), writeFile(unrelated, "keep")]);
+    const now = Date.now();
+    const old = new Date(now - 8 * 24 * 60 * 60 * 1000);
+    await utimes(oldLog, old, old);
+
+    await pruneAgentArtifacts(dir, now);
+
+    expect(await Bun.file(oldLog).exists()).toBeFalse();
+    expect(await Bun.file(recentStatus).exists()).toBeTrue();
+    expect(await Bun.file(unrelated).exists()).toBeTrue();
   });
 
   test("runs the pane renderer with Bun instead of the standalone Pi executable", () => {

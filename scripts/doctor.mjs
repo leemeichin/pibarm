@@ -102,8 +102,7 @@ async function main() {
   else if (has("mise")) ok("code intelligence runtime", "mise can install pinned uv into the pibarm cache");
   else warn("code intelligence runtime", "install uv or mise to use managed Serena language servers");
   const multiplexer = ["tmux", "zellij"].find(has);
-  if (multiplexer) ok("agent pane multiplexer", `${multiplexer} found`);
-  else warn("agent pane multiplexer", "install tmux or Zellij for visible delegated agents");
+  if (multiplexer) ok("optional agent pane multiplexer", `${multiplexer} found`);
   commandCheck(process.env.PI_NOTIFY_TERMINAL_NOTIFIER || "terminal-notifier", {
     install: "brew install terminal-notifier",
     detail: "optional native macOS notifications",
